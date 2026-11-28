@@ -534,12 +534,15 @@ export function PosCatalog({ rows, ready, loading, query, onQuery, onAdd, onAddB
     {scannerOpen && ready && (
       <section className="pos-inline-scanner" aria-label="Camera quét mã sản phẩm">
         <div className="pos-inline-scanner-head">
-          <div className="pos-inline-scanner-tabs">
-            <span className="ui-action-button action-approve" style={{ pointerEvents: 'none' }}>
-              ESP32-CAM trực tiếp
-            </span>
-          </div>
-          <button type="button" className="ui-action-button action-more" onClick={() => setScannerOpen(false)}>✕</button>
+          <span className="pos-inline-scanner-badge">ESP32-CAM TRỰC TIẾP</span>
+          <button
+            type="button"
+            className="pos-inline-scanner-close"
+            onClick={() => setScannerOpen(false)}
+            aria-label="Đóng camera POS"
+          >
+            ✕
+          </button>
         </div>
         <CameraPreview compact onFrameBytes={bytes => { latestEspBytesRef.current = { bytes, at: Date.now() }; }} />
         <div className={`pos-inline-scanner-status${scanTone === 'warn' ? ' is-warn' : ''}`} role="status">

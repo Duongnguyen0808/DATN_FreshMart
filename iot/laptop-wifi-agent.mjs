@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
@@ -10,6 +10,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOG_PATH = path.join(__dirname, 'wifi-autosync.log');
 const PID_PATH = path.join(__dirname, 'wifi-autosync.pid');
 const CLOUD_API_URL = 'https://api.freshmart-iot.store/api/v1/iot/events';
+const CLOUD_ORIGIN = 'https://api.freshmart-iot.store';
 const AGENT_PORT = 4099;
 
 function log(msg) {
@@ -24,12 +25,166 @@ let latestLaptopSsid = '';
 const syncedPorts = new Map(); // port -> { ssid, ip, deviceId, connected, updatedAt }
 let inFlightSync = null;
 
+// =========================================================================
+// Persistent PowerShell Serial Worker (~35ms per command, zero cold startup!)
+// =========================================================================
+class PersistentSerialWorker {
+  constructor() {
+    this.proc = null;
+    this.buffer = '';
+    this.pending = null;
+    this.queue = Promise.resolve();
+    this.start();
+  }
+
+  start() {
+    if (this.proc && !this.proc.killed) return;
+    this.proc = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', '-'], {
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    this.proc.stdout.setEncoding('utf8');
+    this.proc.stdout.on('data', chunk => {
+      this.buffer += chunk;
+      let nl;
+      while ((nl = this.buffer.indexOf('\n')) >= 0) {
+        const line = this.buffer.slice(0, nl).trim();
+        this.buffer = this.buffer.slice(nl + 1);
+        if (line.startsWith('__RES__:') && this.pending) {
+          const resolve = this.pending.resolve;
+          clearTimeout(this.pending.timer);
+          this.pending = null;
+          try {
+            resolve(JSON.parse(line.slice(8)));
+          } catch {
+            resolve(null);
+          }
+        }
+      }
+    });
+    this.proc.on('exit', () => {
+      if (this.pending) {
+        clearTimeout(this.pending.timer);
+        this.pending.resolve(null);
+        this.pending = null;
+      }
+      this.proc = null;
+    });
+
+    // Load helper function once into persistent PowerShell session
+    const initPs = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+function global:Invoke-FmPortSync([string]$portName, [string]$targetSsid, [string]$syncCmd, [bool]$waitIp) {
+  $port = New-Object System.IO.Ports.SerialPort $portName, 115200, 'None', 8, 'One'
+  $port.DtrEnable = $false
+  $port.RtsEnable = $false
+  $port.ReadTimeout = 200
+  $port.WriteTimeout = 200
+  $port.Encoding = [System.Text.Encoding]::UTF8
+  $script:fmSt = $null
+  function Parse-Lines([string]$raw) {
+    foreach ($r in ($raw -split "\`n")) {
+      $l = $r.Trim()
+      if ($l.StartsWith('FM_STATUS:')) {
+        try { $script:fmSt = $l.Substring(10) | ConvertFrom-Json } catch {}
+      } elseif ($l.StartsWith('FM_SYNC_ACK:')) {
+        try { $script:fmSt = $l.Substring(12) | ConvertFrom-Json } catch {}
+      }
+    }
+  }
+  try {
+    $port.Open()
+    $null = $port.ReadExisting()
+    $port.WriteLine('FM_PING')
+    $t0 = (Get-Date).AddMilliseconds(550)
+    $buf = ''
+    while ((Get-Date) -lt $t0) {
+      Start-Sleep -Milliseconds 35
+      $c = $port.ReadExisting()
+      if ($c) {
+        $buf += $c
+        if ($buf.Contains("\`n")) {
+          Parse-Lines $buf
+          if ($script:fmSt) { break }
+        }
+      }
+    }
+    if ($script:fmSt -and $script:fmSt.ssid -eq $targetSsid -and $script:fmSt.connected -eq $true -and ([string]$script:fmSt.apiUrl).StartsWith('https://')) {
+      return ($script:fmSt | ConvertTo-Json -Compress)
+    }
+    $buf = ''
+    $port.WriteLine($syncCmd)
+    $waitMs = if ($waitIp) { 4500 } else { 1500 }
+    $t1 = (Get-Date).AddMilliseconds($waitMs)
+    $lastPing = Get-Date
+    while ((Get-Date) -lt $t1) {
+      Start-Sleep -Milliseconds 60
+      $c = $port.ReadExisting()
+      if ($c) {
+        $buf += $c
+        Parse-Lines $buf
+        if ($script:fmSt -and $script:fmSt.ssid -eq $targetSsid) {
+          if (-not $waitIp -or ($script:fmSt.connected -eq $true -and $script:fmSt.ip)) { break }
+        }
+      }
+      if ($waitIp -and ((Get-Date) - $lastPing).TotalMilliseconds -ge 900) {
+        $lastPing = Get-Date
+        try { $port.WriteLine('FM_PING') } catch {}
+      }
+    }
+    if ($script:fmSt) { return ($script:fmSt | ConvertTo-Json -Compress) }
+    return 'null'
+  } catch {
+    return 'null'
+  } finally {
+    if ($port.IsOpen) { $port.Close() }
+    $port.Dispose()
+  }
+}
+`;
+    this.proc.stdin.write(initPs + '\n');
+  }
+
+  syncPort(portName, ssid, cmdLine, waitIp) {
+    this.queue = this.queue.then(
+      () =>
+        new Promise(resolve => {
+          this.start();
+          if (!this.proc?.stdin.writable) {
+            resolve(null);
+            return;
+          }
+          const b64Ssid = Buffer.from(ssid, 'utf8').toString('base64');
+          const b64Cmd = Buffer.from(cmdLine, 'utf8').toString('base64');
+          const call =
+            `$s=[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64Ssid}'));` +
+            `$c=[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64Cmd}'));` +
+            `$out=Invoke-FmPortSync '${portName}' $s $c $${waitIp ? 'true' : 'false'};` +
+            `Write-Output ("__RES__:" + $out)`;
+
+          const timer = setTimeout(() => {
+            if (this.pending) {
+              this.pending = null;
+              resolve(null);
+            }
+          }, waitIp ? 6500 : 3200);
+
+          this.pending = { resolve, timer };
+          this.proc.stdin.write(call + '\n');
+        }),
+    );
+    return this.queue;
+  }
+}
+
+const serialWorker = new PersistentSerialWorker();
+
 async function getActiveLaptopWifi() {
   try {
     const { stdout: ifaceOut } = await execFileAsync('netsh', ['wlan', 'show', 'interfaces'], {
       encoding: 'utf8',
       windowsHide: true,
-      timeout: 2500,
+      timeout: 2000,
     });
     const stateMatch = ifaceOut.match(/^\s*(?:State|Trạng thái)\s*:\s*(.+)$/im);
     if (!stateMatch || !/connected|đã kết nối/i.test(stateMatch[1])) return null;
@@ -42,7 +197,7 @@ async function getActiveLaptopWifi() {
     const { stdout: profOut } = await execFileAsync(
       'netsh',
       ['wlan', 'show', 'profile', `name=${ssid}`, 'key=clear'],
-      { encoding: 'utf8', windowsHide: true, timeout: 2500 },
+      { encoding: 'utf8', windowsHide: true, timeout: 2000 },
     );
     const keyMatch = profOut.match(/^\s*(?:Key Content|Nội dung khóa)\s*:\s*(.+)$/im);
     const password = keyMatch ? keyMatch[1].trim() : '';
@@ -54,11 +209,10 @@ async function getActiveLaptopWifi() {
 
 async function listComPortsFast() {
   try {
-    // Fast Windows registry lookup (~25ms vs WMI ~2500ms)
     const { stdout } = await execFileAsync(
       'reg',
       ['query', 'HKLM\\HARDWARE\\DEVICEMAP\\SERIALCOMM'],
-      { encoding: 'utf8', windowsHide: true, timeout: 1500 },
+      { encoding: 'utf8', windowsHide: true, timeout: 1200 },
     );
     const ports = [];
     for (const line of stdout.split(/\r?\n/)) {
@@ -68,108 +222,6 @@ async function listComPortsFast() {
     return [...new Set(ports)];
   } catch {
     return [];
-  }
-}
-
-async function syncPortOverSerial(portName, ssid, password, waitForIp = false) {
-  const payloadJson = JSON.stringify({
-    ssid,
-    password,
-    apiUrl: CLOUD_API_URL,
-    hostIp: 'https://api.freshmart-iot.store',
-  });
-  const cmdB64 = Buffer.from(`FM_WIFI_SYNC:${payloadJson}`, 'utf8').toString('base64');
-  const ssidB64 = Buffer.from(ssid, 'utf8').toString('base64');
-
-  // Non-blocking ReadExisting() loop so PowerShell NEVER hangs on COM timeouts!
-  const psScript = `
-$ErrorActionPreference = 'Stop'
-$port = New-Object System.IO.Ports.SerialPort '${portName}', 115200, 'None', 8, 'One'
-$port.DtrEnable = $false
-$port.RtsEnable = $false
-$port.ReadTimeout = 300
-$port.WriteTimeout = 300
-$port.Encoding = [System.Text.Encoding]::UTF8
-$buf = ''
-$status = $null
-
-function Drain-Status([string]$text) {
-  foreach ($rawLine in ($text -split "\`n")) {
-    $l = $rawLine.Trim()
-    if ($l.StartsWith('FM_STATUS:')) {
-      try { $script:status = $l.Substring(10) | ConvertFrom-Json } catch {}
-    } elseif ($l.StartsWith('FM_SYNC_ACK:')) {
-      try { $script:status = $l.Substring(12) | ConvertFrom-Json } catch {}
-    }
-  }
-}
-
-try {
-  $port.Open()
-  $null = $port.ReadExisting()
-  $port.WriteLine('FM_PING')
-  $t0 = (Get-Date).AddMilliseconds(900)
-  while ((Get-Date) -lt $t0) {
-    Start-Sleep -Milliseconds 60
-    $chunk = $port.ReadExisting()
-    if ($chunk) {
-      $buf += $chunk
-      if ($buf.Contains("\`n")) {
-        Drain-Status $buf
-        if ($script:status) { break }
-      }
-    }
-  }
-
-  $targetSsid = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${ssidB64}'))
-  if ($script:status -and $script:status.ssid -eq $targetSsid -and $script:status.connected -eq $true -and ([string]$script:status.apiUrl).StartsWith('https://')) {
-    Write-Output ("RESULT:" + ($script:status | ConvertTo-Json -Compress))
-    exit 0
-  }
-
-  $syncCmd = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${cmdB64}'))
-  $buf = ''
-  $port.WriteLine($syncCmd)
-  $waitMs = ${waitForIp ? 7000 : 2500}
-  $t1 = (Get-Date).AddMilliseconds($waitMs)
-  $lastPing = Get-Date
-  while ((Get-Date) -lt $t1) {
-    Start-Sleep -Milliseconds 90
-    $chunk = $port.ReadExisting()
-    if ($chunk) {
-      $buf += $chunk
-      Drain-Status $buf
-      if ($script:status -and $script:status.ssid -eq $targetSsid) {
-        if (-not $${waitForIp ? 'true' : 'false'} -or ($script:status.connected -eq $true -and $script:status.ip)) {
-          break
-        }
-      }
-    }
-    if ($${waitForIp ? 'true' : 'false'} -and ((Get-Date) - $lastPing).TotalMilliseconds -ge 1200) {
-      $lastPing = Get-Date
-      try { $port.WriteLine('FM_PING') } catch {}
-    }
-  }
-  if ($script:status) {
-    Write-Output ("RESULT:" + ($script:status | ConvertTo-Json -Compress))
-  }
-} finally {
-  if ($port.IsOpen) { $port.Close() }
-  $port.Dispose()
-}
-`;
-
-  try {
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { encoding: 'utf8', windowsHide: true, timeout: waitForIp ? 11000 : 6000 },
-    );
-    const resLine = stdout.split(/\r?\n/).find(l => l.trim().startsWith('RESULT:'));
-    if (!resLine) return null;
-    return JSON.parse(resLine.trim().slice(7));
-  } catch {
-    return null;
   }
 }
 
@@ -191,22 +243,38 @@ async function performSync(forceResync = false, waitForIp = false) {
         return { synced: false, ssid: '', cameraIp: latestCameraIp, message: 'Laptop chưa kết nối Wi-Fi.' };
       }
 
-      if (wifi.ssid !== latestLaptopSsid) {
+      const ssidChanged = wifi.ssid !== latestLaptopSsid;
+      if (ssidChanged) {
         if (latestLaptopSsid) {
-          log(`Laptop đổi Wi-Fi: '${latestLaptopSsid}' -> '${wifi.ssid}'. Tự động đẩy xuống ESP32...`);
+          log(`Laptop đổi Wi-Fi: '${latestLaptopSsid}' -> '${wifi.ssid}'. Tự động đẩy sang toàn bộ mạch IoT (Camera + RFID)...`);
         }
         latestLaptopSsid = wifi.ssid;
         latestCameraIp = '';
         syncedPorts.clear();
       }
 
+      const cmdJson = JSON.stringify({
+        ssid: wifi.ssid,
+        password: wifi.password,
+        apiUrl: CLOUD_API_URL,
+        hostIp: CLOUD_ORIGIN,
+      });
+      const cmdLine = `FM_WIFI_SYNC:${cmdJson}`;
+
       for (const p of ports) {
         const prev = syncedPorts.get(p);
+        // Fast path (<1ms): if already synced and connected (and camera IP known if camera), skip serial round-trip!
         if (!forceResync && prev && prev.ssid === wifi.ssid && prev.connected) {
           if (prev.deviceId?.includes('CAMERA') && prev.ip) latestCameraIp = prev.ip;
           continue;
         }
-        const info = await syncPortOverSerial(p, wifi.ssid, wifi.password, waitForIp);
+        // On /sync-wifi button/open: if ALREADY synced & connected with IP, do instant return unless waitForIp without IP
+        if (forceResync && prev && prev.ssid === wifi.ssid && prev.connected && (!prev.deviceId?.includes('CAMERA') || prev.ip)) {
+          if (prev.deviceId?.includes('CAMERA') && prev.ip) latestCameraIp = prev.ip;
+          continue;
+        }
+
+        const info = await serialWorker.syncPort(p, wifi.ssid, cmdLine, waitForIp);
         if (info) {
           const connected = Boolean(info.connected && info.ip);
           syncedPorts.set(p, {
@@ -269,14 +337,15 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (url.pathname === '/sync-wifi' && (req.method === 'POST' || req.method === 'GET')) {
-    const result = await performSync(true, true);
+    const force = url.searchParams.get('force') === '1';
+    const result = await performSync(force, true);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(result));
     return;
   }
 
   if (url.pathname === '/snapshot' && req.method === 'GET') {
-    if (!latestCameraIp) await performSync(false, false);
+    if (!latestCameraIp) await performSync(false, true);
     if (!latestCameraIp) {
       res.writeHead(503, { 'Content-Type': 'text/plain' });
       res.end('ESP32-CAM IP not ready');
@@ -284,7 +353,7 @@ const server = http.createServer(async (req, res) => {
     }
     try {
       const snap = await fetch(`http://${latestCameraIp}/snapshot?t=${Date.now()}`, {
-        signal: AbortSignal.timeout(1500),
+        signal: AbortSignal.timeout(1200),
       });
       if (!snap.ok) throw new Error('bad snapshot');
       const buf = Buffer.from(await snap.arrayBuffer());
@@ -298,7 +367,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (url.pathname === '/stream' && req.method === 'GET') {
-    if (!latestCameraIp) await performSync(true, true);
+    if (!latestCameraIp) await performSync(false, true);
     if (!latestCameraIp) {
       res.writeHead(503, { 'Content-Type': 'text/plain' });
       res.end('ESP32-CAM IP not ready');
@@ -341,7 +410,7 @@ async function pollLoop() {
   try {
     await performSync(false, false);
   } catch {}
-  setTimeout(pollLoop, 2500);
+  setTimeout(pollLoop, 1500);
 }
 
 server.on('error', err => {
@@ -354,6 +423,6 @@ server.on('error', err => {
 
 server.listen(AGENT_PORT, '127.0.0.1', () => {
   fs.writeFileSync(PID_PATH, String(process.pid), 'ascii');
-  log(`=== FreshMart Laptop Wi-Fi Bridge Active on http://127.0.0.1:${AGENT_PORT} (PID: ${process.pid}) ===`);
+  log(`=== FreshMart Fast IoT Bridge Active on http://127.0.0.1:${AGENT_PORT} (PID: ${process.pid}) ===`);
   void pollLoop();
 });

@@ -204,7 +204,7 @@ void cameraCaptureTask(void *) {
       }
     }
     esp_camera_fb_return(frame);
-    vTaskDelay(pdMS_TO_TICKS(15)); // ~30 FPS sensor capture rate
+    vTaskDelay(pdMS_TO_TICKS(5)); // Unthrottled smooth ~30 FPS sensor capture
   }
 }
 
@@ -221,7 +221,7 @@ static esp_err_t streamHandler(httpd_req_t *request) {
   while (true) {
     previewRequestedAt = millis();
     if (previewFrameSeq == lastSentSeq) {
-      vTaskDelay(pdMS_TO_TICKS(10));
+      vTaskDelay(pdMS_TO_TICKS(5));
       continue;
     }
     uint8_t *copy = nullptr;
@@ -237,7 +237,7 @@ static esp_err_t streamHandler(httpd_req_t *request) {
       xSemaphoreGive(previewLock);
     }
     if (!copy) {
-      vTaskDelay(pdMS_TO_TICKS(10));
+      vTaskDelay(pdMS_TO_TICKS(5));
       continue;
     }
     lastSentSeq = seqNow;
@@ -251,7 +251,7 @@ static esp_err_t streamHandler(httpd_req_t *request) {
       activeStreamId = 0;
       return result;
     }
-    vTaskDelay(pdMS_TO_TICKS(18)); // Smooth ~25 FPS output without starving Core 0
+    vTaskDelay(pdMS_TO_TICKS(5)); // Full ~28-30 FPS LAN video
   }
 }
 
@@ -351,7 +351,10 @@ void cameraUploadTask(void *) {
   uint32_t lastUploadedSeq = 0;
 
   while (true) {
-    vTaskDelay(pdMS_TO_TICKS(45));
+    // When a local 30 FPS :81/stream viewer is active, space out Cloud HTTPS uploads to ~6/sec
+    // so Wi-Fi bandwidth stays free for silky-smooth local video while still decoding QR on Cloud!
+    const bool localViewerActive = previewRequestedAt > 0 && (millis() - previewRequestedAt < 3500);
+    vTaskDelay(pdMS_TO_TICKS(localViewerActive ? 150 : 45));
     if (WiFi.status() != WL_CONNECTED) {
       vTaskDelay(pdMS_TO_TICKS(200));
       continue;

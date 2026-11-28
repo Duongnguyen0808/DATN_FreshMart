@@ -2302,4 +2302,159 @@
     font-weight: 600;
     color: #334155;
   }
+
+  /* =========================================================================
+     4) Centered, Crisp & Smooth 4:3 ESP32-CAM Preview (POS + Kho 3D Modals)
+     ========================================================================= */
+  body.retail-ui .pos-inline-scanner {
+    margin: 0 auto 14px !important;
+    padding: 16px 20px !important;
+    border: 1px solid #cce3de !important;
+    border-radius: 14px !important;
+    background: #f8fcfb !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 10px !important;
+    text-align: center !important;
+  }
+  body.retail-ui .pos-inline-scanner-head {
+    width: 100% !important;
+    max-width: 360px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 10px !important;
+    margin: 0 auto !important;
+  }
+  body.retail-ui .pos-inline-scanner-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: #0d9488;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+  }
+  body.retail-ui .pos-inline-scanner-close {
+    min-width: 34px !important;
+    width: 34px !important;
+    height: 34px !important;
+    min-height: 34px !important;
+    padding: 0 !important;
+    border-radius: 8px !important;
+    border: 1px solid #cbd5e1 !important;
+    background: #ffffff !important;
+    color: #334155 !important;
+    font-size: 14px !important;
+    font-weight: 700 !important;
+    cursor: pointer;
+  }
+  body.retail-ui .pos-inline-scanner-status {
+    width: 100% !important;
+    max-width: 360px !important;
+    margin: 0 auto !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    text-align: center !important;
+    padding: 8px 12px !important;
+    border-radius: 9px !important;
+  }
+  body.retail-ui .li-camera-preview.is-compact {
+    width: 100% !important;
+    max-width: 360px !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 10px !important;
+  }
+  body.retail-ui .li-camera-preview.is-compact .li-camera-image {
+    width: 360px !important;
+    max-width: 100% !important;
+    aspect-ratio: 4 / 3 !important;
+    height: auto !important;
+    max-height: 270px !important;
+    margin: 0 auto !important;
+    border-radius: 12px !important;
+    border: 2px solid #0d9488 !important;
+    box-shadow: 0 6px 20px rgba(13, 148, 136, 0.16) !important;
+    background: #0f172a !important;
+    overflow: hidden !important;
+  }
+  body.retail-ui .li-camera-preview .li-camera-image img {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover !important;
+    image-rendering: auto !important;
+    filter: contrast(1.04) brightness(1.02) saturate(1.04) !important;
+  }
+  body.retail-ui .li-camera-preview.is-compact .li-camera-target {
+    width: 66% !important;
+    height: 62% !important;
+    border: 2px solid #2dd4bf !important;
+    border-radius: 10px !important;
+    box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.28) !important;
+  }
+  body.retail-ui .li-camera-preview.is-compact .li-camera-foot {
+    width: 100% !important;
+    max-width: 360px !important;
+    margin: 0 auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 8px !important;
+    text-align: center !important;
+  }
+  body.retail-ui .li-camera-preview.is-compact .li-camera-status {
+    width: 100% !important;
+    text-align: center !important;
+    padding: 6px 10px !important;
+    border-radius: 8px !important;
+    font-size: 12px !important;
+    font-weight: 600 !important;
+  }
+  body.retail-ui .li-camera-preview.is-compact .li-camera-status.connected {
+    background: #ecfdf5 !important;
+    border: 1px solid #a7f3d0 !important;
+    color: #047857 !important;
+  }
+  body.retail-ui .li-camera-preview.is-compact .li-camera-status.connecting {
+    background: #f0fdfa !important;
+    border: 1px solid #99f6e4 !important;
+    color: #0f766e !important;
+  }
+  body.retail-ui .li-camera-preview.is-compact .li-camera-status.error {
+    background: #fff5f5 !important;
+    border: 1px solid #fecaca !important;
+    color: #b91c1c !important;
+  }
+  body.retail-ui .li-camera-preview.is-compact .li-camera-compact-actions {
+    width: 100% !important;
+    display: flex !important;
+    justify-content: center !important;
+    align-items: center !important;
+    gap: 8px !important;
+  }
+  body.retail-ui .li-camera-preview.is-compact .li-camera-compact-actions button {
+    min-height: 32px !important;
+    padding: 5px 14px !important;
+    border-radius: 8px !important;
+    font-size: 12px !important;
+    font-weight: 700 !important;
+    background: #0d9488 !important;
+    color: #ffffff !important;
+    border: 1px solid #0f766e !important;
+    cursor: pointer;
+  }
 }

@@ -328,17 +328,20 @@ void pollSerialProvisioning() {
 
 void connectWifi() {
   WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.setSleep(false);
   if (runtimeSsid.length() == 0) {
-    delay(250);
+    pollSerialProvisioning();
+    delay(120);
     return;
   }
   if (runtimePassword.length() > 0) WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
   else WiFi.begin(runtimeSsid.c_str());
   Serial.printf("Connecting to Wi-Fi (%s)", runtimeSsid.c_str());
   const uint32_t start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 14000) {
+  while (WiFi.status() != WL_CONNECTED && millis() - start < 9000) {
     pollSerialProvisioning();
-    delay(250);
+    delay(100);
     Serial.print('.');
   }
   Serial.println();
