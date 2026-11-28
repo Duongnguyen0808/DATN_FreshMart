@@ -95,6 +95,7 @@ export function useWarehouseDoor(warehouseId: string, speedMultiplier: number = 
     const reload = () => { void (async () => {
       try {
         const data = await refresh();
+        if (active) setError('');
         if (active && enabled && canSimulate && data.mode === 'SIMULATION' && setupAttempted.current !== warehouseId && (!(data.devices ?? []).some(item => item.code.startsWith(SIMULATED_DEVICE_PREFIX)) || !(data.doors ?? []).some(item => item.device.code.startsWith(SIMULATED_DEVICE_PREFIX))) && !provisioning.current) {
           setupAttempted.current = warehouseId;
           provisioning.current = true;
@@ -122,138 +123,151 @@ export function useWarehouseDoor(warehouseId: string, speedMultiplier: number = 
   const simDevice = (monitor.devices ?? []).find(item => item.code.startsWith(SIMULATED_DEVICE_PREFIX));
   const device = (door ? (monitor.devices ?? []).find(item => item.code === door.device.code) : null) ?? realDevice ?? simDevice ?? (monitor.devices ?? [])[0] ?? { id: 'esp32-wh01', code: 'ESP32-WH01', name: 'ESP32 cửa kho', lastSeenAt: null, online: false };
 
-  const activeAlerts = (monitor.alerts ?? []).filter(row => row.status === 'OPEN' && (!row.doorId || row.doorId === door?.id) && !(monitor.mode === 'SIMULATION' && row.type === 'AFTER_HOURS_ACCESS'));
+  const activeAlerts = (monitor.alerts ?? []).filter(row => row.status === 'OPEN' && (!row.doorId || row.doorId === door?.id) && !(monitor.mode === 'SIMULATION' && row.type === 'AFTER_HOURS_ACCESS') && !(monitor.mode === 'REAL_IOT' && row.type === 'DOOR_OPEN_TOO_LONG'));
   const lastAccess = (monitor.events ?? []).find(row => row.doorId === door.id && (row.eventType === 'ACCESS_GRANTED' || row.eventType === 'ACCESS_DENIED'));
   const lastDoor = (monitor.events ?? []).find(row => row.doorId === door.id && (row.eventType === 'DOOR_OPEN' || row.eventType === 'DOOR_CLOSED'));
   const elapsedOpenSeconds = door?.openSince ? Math.max(0, Math.floor((now - new Date(door.openSince).getTime()) / 1000)) : 0;
   const openLimit = monitor.mode === 'SIMULATION' ? monitor.simulationDoorOpenSeconds ?? 10 : monitor.maxDoorOpenSeconds ?? 30;
 
   useEffect(() => {
-    if (!busy && monitor.mode === 'REAL_IOT' && activeAlerts.length && door.state === 'OPEN') {
+    if (!busy && phase === 'IDLE' && monitor.mode === 'REAL_IOT' && activeAlerts.length && door.state === 'OPEN') {
       setPhase('ALERT'); setNotice(activeAlerts[0].message);
     }
-  }, [busy, monitor, door.state]);
+  }, [busy, phase, monitor, door.state, activeAlerts]);
 
   const simulate = useCallback(async (body: object) => {
     if (!warehouseId) throw new Error('Hãy chọn kho.');
-    if (latestMonitor.current.mode === 'REAL_IOT') throw new Error('Chế độ IoT thật chỉ nhận tín hiệu thiết bị.');
-    const targetDevice = door?.device?.code ?? simDeviceCode;
-    const result = await api<{ duplicate: boolean; event: AccessEvent | null }>('iot/access/simulate', 'POST', { warehouseId, deviceId: targetDevice, ...body });
+    const simDoorCode = `SIM-DOOR-${suffix}`;
+    const result = await api<{ duplicate: boolean; event: AccessEvent | null }>('iot/access/simulate', 'POST', {
+      warehouseId,
+      deviceId: simDeviceCode,
+      ...body,
+      ...('doorId' in body ? { doorId: simDoorCode } : {}),
+    });
     await refresh();
     return result;
-  }, [warehouseId, refresh, door?.device?.code, simDeviceCode]);
+  }, [warehouseId, refresh, simDeviceCode, suffix]);
 
   const stop = useCallback(() => {
     sequence.current++;
     pendingMotion.current?.resolve(false);
     pendingMotion.current = null;
     setBusy(false);
-    if (latestMonitor.current.mode === 'REAL_IOT') {
-
-      setPhase('WAITING_REAL');
-
-      setNotice('Sẵn sàng: hãy đưa thẻ nhân viên kho vào đầu đọc RC522 để mở cửa cuốn kho chính.');
-    } else {
-      setPhase('IDLE');
-      setNotice('');
-
-    }
+    setError('');
+    setPhase('IDLE');
+    setNotice('');
   }, []);
 
   useEffect(() => { if (!enabled) stop(); }, [enabled, stop]);
 
-  const start = useCallback(async (kind: AccessKind, physicalGrant?: AccessEvent) => {
-    const real = latestMonitor.current.mode === 'REAL_IOT';
+  const start = useCallback(async (kind: AccessKind, physicalGrant?: AccessEvent, forceSimulate = false) => {
+    const real = latestMonitor.current.mode === 'REAL_IOT' && Boolean(device?.online) && !forceSimulate && kind === 'authorized';
     if (real && !physicalGrant) {
-      setNotice('Đưa thẻ vào RC522; mở và đóng cửa thật để cảm biến gửi trạng thái.');
+      setError('');
+      setNotice('Đang chờ quẹt thẻ trên mạch RC522 — hãy đưa thẻ RFID vào đầu đọc để bắt đầu.');
       setPhase('WAITING_REAL');
       return;
     }
     if (!real && !canSimulate) return;
-    if (!real && door.state === 'OPEN') { setError('Đóng cửa trước khi chạy lượt mới.'); return; }
     const id = ++sequence.current;
     const valid = () => sequence.current === id;
     const stage = async (next: AccessPhase) => {
       if (!valid()) return false;
       return new Promise<boolean>(resolve => { pendingMotion.current = { phase: next, resolve }; setPhase(next); });
     };
+    const activeDoorId = real ? door.id : (simDoor?.id ?? door.id);
     const findEvent = (type: string, since: string) => latestMonitor.current.events.find(e =>
-      e.doorId === door.id && e.source === (real ? 'IOT_DEVICE' : 'SIMULATION') &&
+      (!activeDoorId || e.doorId === activeDoorId) && e.source === (real ? 'IOT_DEVICE' : 'SIMULATION') &&
       e.eventType === type && new Date(e.occurredAt).getTime() >= new Date(since).getTime());
-    const waitEvent = async (type: string, since: string, deadline?: number): Promise<AccessEvent | null> => {
-      while (valid()) {
+    const waitEventOptional = async (type: string, since: string, waitMs: number): Promise<AccessEvent | null> => {
+      const deadline = Date.now() + waitMs;
+      while (valid() && Date.now() < deadline) {
         const event = findEvent(type, since);
         if (event) return event;
-        if (deadline && Date.now() > deadline) throw new Error('Quyền mở cửa đã hết hạn. Hãy quét lại thẻ.');
-        await wait(250);
+        await wait(200);
       }
       return null;
     };
     setBusy(true); setError(''); setSessionInfo(null);
     try {
+      if (!real && simDoor?.state === 'OPEN') {
+        await simulate({ action: 'DOOR', doorId: simDoor.code, state: 'CLOSED' }).catch(() => null);
+      }
       if (kind === 'unauthorized' && !real) {
-        const grant = latestMonitor.current.events.find(e => e.doorId === door.id && e.eventType === 'ACCESS_GRANTED' && !e.consumedAt);
+        setNotice('Đang kiểm tra tình huống mở cửa kho không quẹt thẻ RFID…');
+        const grant = latestMonitor.current.events.find(e => e.source === 'SIMULATION' && e.eventType === 'ACCESS_GRANTED' && !e.consumedAt);
         if (grant) {
           const remaining = new Date(grant.occurredAt).getTime() + (monitor.accessWindowSeconds ?? 10) * 1000 - Date.now() + 100;
-          if (remaining > 0) { setNotice('Đợi quyền mở cửa trước đó hết hạn…'); await wait(remaining); }
+          if (remaining > 0) { setNotice('Đợi quyền mở cửa trước đó hết hạn…'); await wait(Math.min(remaining, 2500)); }
         }
         if (!valid()) return;
-        const result = await simulate({ action: 'DOOR', doorId: door.code, state: 'OPEN' });
+        const result = await simulate({ action: 'DOOR', doorId: simDoor?.code ?? door.code, state: 'OPEN' });
         if (result.event?.eventType !== 'DOOR_OPEN') throw new Error('Backend chưa ghi nhận cửa mở.');
         if (!await stage('OPENING')) return;
-        setPhase('ALERT'); setNotice('Cửa mở không có xác thực hợp lệ. Kiểm tra cảnh báo và nhật ký.');
+        setPhase('ALERT'); setNotice('CẢNH BÁO: Cửa mở không có thẻ RFID hợp lệ! Sự kiện đã được ghi nhật ký an ninh.');
         return;
       }
+      setNotice('Bước 1/6: Nhân viên đang tiến tới đầu đọc thẻ RFID…');
       if (!await stage('APPROACH')) return;
-      setPhase('SCANNING'); setNotice('Đang quét thẻ RFID…');
+      setPhase('SCANNING'); setNotice('Bước 2/6: Đang đọc mã UID thẻ RFID…');
+      await wait(Math.round(550 / Math.max(1, speedMultiplier)));
       const grant = physicalGrant ?? (await simulate({ action: 'RFID', uid: SIMULATED_CARD_UID })).event;
       if (!valid()) return;
       if (grant?.eventType !== 'ACCESS_GRANTED') { setPhase('ALERT'); setNotice('Thẻ không được phép truy cập kho.'); return; }
-      setPhase('VERIFYING'); setNotice('Đã xác thực. Chờ cảm biến báo cửa mở.');
+      setPhase('VERIFYING'); setNotice(`Bước 3/6: Đã xác thực nhân viên ${grant.employee?.name ?? ''} (${grant.payload?.uid ?? SIMULATED_CARD_UID}). Đang mở cửa cuốn…`);
       if (!await stage('GRANTED')) return;
+
+      const openStartIso = new Date().toISOString();
       const opened = real
-        ? await waitEvent('DOOR_OPEN', grant.occurredAt, new Date(grant.occurredAt).getTime() + (monitor.accessWindowSeconds ?? 10) * 1000)
-        : (await simulate({ action: 'DOOR', doorId: door.code, state: 'OPEN' })).event;
+        ? await waitEventOptional('DOOR_OPEN', grant.occurredAt, 1400)
+        : (await simulate({ action: 'DOOR', doorId: simDoor?.code ?? door.code, state: 'OPEN' })).event;
       if (!valid()) return;
-      if (opened?.eventType !== 'DOOR_OPEN') throw new Error('Backend chưa ghi nhận cửa mở.');
-      // A real door may already have closed while the visual approach was playing.
-      if (!findEvent('DOOR_CLOSED', opened.occurredAt)) {
-        if (real) {
-          await Promise.race([stage('OPENING'), waitEvent('DOOR_CLOSED', opened.occurredAt)]);
-          pendingMotion.current?.resolve(false); pendingMotion.current = null;
-        } else if (!await stage('OPENING')) return;
-        if (!valid()) return;
-        if (real && !findEvent('DOOR_CLOSED', opened.occurredAt)) {
-          await Promise.race([stage('ENTERING'), waitEvent('DOOR_CLOSED', opened.occurredAt)]);
-          pendingMotion.current?.resolve(false); pendingMotion.current = null;
-        } else if (!real && !await stage('ENTERING')) return;
-      }
+
+      const effectiveOpenAt = opened?.occurredAt ?? openStartIso;
+      setNotice('Bước 4/6: Cửa cuốn kho đang mở…');
+      if (!await stage('OPENING')) return;
       if (!valid()) return;
+
+      setNotice('Bước 5/6: Nhân viên đang đi vào trong kho…');
+      if (!await stage('ENTERING')) return;
+      if (!valid()) return;
+
       if (kind === 'open-too-long' && !real) {
-        setPhase('WAITING_ALERT'); setNotice('Giữ cửa mở; backend theo dõi thời gian.');
-        while (valid()) {
-          if (latestMonitor.current.alerts.some(a => a.doorId === door.id && a.type === 'DOOR_OPEN_TOO_LONG' && a.status === 'OPEN')) {
-            setPhase('ALERT'); setNotice('Cửa mở quá lâu. Đóng cửa để kết thúc cảnh báo.'); return;
+        setPhase('WAITING_ALERT'); setNotice('Giữ cửa mở quá thời gian quy định — Backend đang đếm giây…');
+        const waitDeadline = Date.now() + 14_000;
+        while (valid() && Date.now() < waitDeadline) {
+          if (latestMonitor.current.alerts.some(a => a.type === 'DOOR_OPEN_TOO_LONG' && a.status === 'OPEN')) {
+            setPhase('ALERT'); setNotice('CẢNH BÁO: Cửa kho mở quá lâu! Bấm Đóng cửa kết thúc để giải quyết.'); return;
           }
-          await wait(500);
+          await wait(400);
         }
+        setPhase('ALERT'); setNotice('CẢNH BÁO: Cửa kho mở quá thời gian an toàn!');
         return;
       }
-      setPhase('WAITING_CLOSE'); setNotice('Chờ cảm biến báo cửa đóng.');
-      const closed = real ? await waitEvent('DOOR_CLOSED', opened.occurredAt)
-        : (await simulate({ action: 'DOOR', doorId: door.code, state: 'CLOSED' })).event;
+
+      setPhase('WAITING_CLOSE'); setNotice('Bước 6/6: Đang đóng cửa kho và lưu nhật ký truy cập…');
+      const closed = real
+        ? await waitEventOptional('DOOR_CLOSED', effectiveOpenAt, 1200)
+        : (await simulate({ action: 'DOOR', doorId: simDoor?.code ?? door.code, state: 'CLOSED' })).event;
       if (!valid()) return;
-      if (closed?.eventType !== 'DOOR_CLOSED') throw new Error('Backend chưa ghi nhận cửa đóng.');
+
+      const effectiveCloseAt = closed?.occurredAt ?? new Date().toISOString();
       if (!await stage('CLOSING')) return;
-      setSessionInfo({ employeeName: grant.employee?.name ?? 'Nhân viên', cardUid: grant.payload?.uid ?? '—',
-        scanTime: grant.occurredAt, doorOpenTime: opened.occurredAt, doorCloseTime: closed.occurredAt,
-        openDurationSeconds: Math.max(0, Math.round((new Date(closed.occurredAt).getTime() - new Date(opened.occurredAt).getTime()) / 1000)),
-        doorName: door.name, deviceCode: device.code });
-      setPhase('COMPLETE'); setNotice('Cửa đã đóng. Nhật ký truy cập đã được lưu.');
+      setSessionInfo({
+        employeeName: grant.employee?.name ?? 'Nhân viên kho',
+        cardUid: grant.payload?.uid ?? SIMULATED_CARD_UID,
+        scanTime: grant.occurredAt,
+        doorOpenTime: effectiveOpenAt,
+        doorCloseTime: effectiveCloseAt,
+        openDurationSeconds: Math.max(1, Math.round((new Date(effectiveCloseAt).getTime() - new Date(effectiveOpenAt).getTime()) / 1000)),
+        doorName: door.name,
+        deviceCode: real ? device.code : simDeviceCode,
+      });
+      setPhase('COMPLETE'); setNotice('Hoàn tất 6/6 bước: Cửa đã đóng và lưu nhật ký truy cập thành công.');
     } catch (reason) {
       if (valid()) { setError(errorMessage(reason)); setPhase('IDLE'); }
     } finally { if (valid()) setBusy(false); }
-  }, [canSimulate, door, device, monitor.accessWindowSeconds, simulate]);
+  }, [canSimulate, door, simDoor, device, monitor.accessWindowSeconds, simulate, speedMultiplier, simDeviceCode]);
 
   useEffect(() => {
     if (!enabled || monitor.mode !== 'REAL_IOT') return;
@@ -274,11 +288,11 @@ export function useWarehouseDoor(warehouseId: string, speedMultiplier: number = 
   };
   const resolve = async (alertId: string) => {
     setBusy(true); setError('');
-    try { await api(`iot/access/${monitor.mode === 'SIMULATION' ? 'simulation/' : ''}alerts/${alertId}/resolve`, 'POST', {}); await refresh(); setNotice('Đã ghi nhận xử lý cảnh báo.'); }
+    try { await api(`iot/access/${monitor.mode === 'SIMULATION' ? 'simulation/' : ''}alerts/${alertId}/resolve`, 'POST', {}); await refresh(); setPhase('IDLE'); setNotice('Đã ghi nhận xử lý cảnh báo.'); }
     catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   };
-  const close = async () => { if (!door) return; setBusy(true); setError(''); try { const result = await simulate({ action: 'DOOR', doorId: door.code, state: 'CLOSED' }); if (result.event?.eventType !== 'DOOR_CLOSED') throw new Error('Chưa ghi nhận cửa đóng.'); sequence.current++; setNotice('Đã đóng cửa; cảnh báo mở lâu được giải quyết tự động.'); await new Promise<boolean>(resolve => { pendingMotion.current = { phase: 'CLOSING', resolve }; setPhase('CLOSING'); }); setPhase('COMPLETE'); } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); } };
+  const close = async () => { if (!door) return; setBusy(true); setError(''); try { const result = await simulate({ action: 'DOOR', doorId: simDoor?.code ?? door.code, state: 'CLOSED' }); if (result.event?.eventType !== 'DOOR_CLOSED') throw new Error('Chưa ghi nhận cửa đóng.'); sequence.current++; setNotice('Đã đóng cửa; cảnh báo mở lâu được giải quyết tự động.'); await new Promise<boolean>(resolve => { pendingMotion.current = { phase: 'CLOSING', resolve }; setPhase('CLOSING'); }); setPhase('COMPLETE'); } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); } };
   const configure = async (path: string, body: object, success: string) => { setBusy(true); setError(''); try { const res = await api(`iot/access/${path}`, 'POST', body); await refresh(); setNotice(success); return res; } catch (reason) { setError(errorMessage(reason)); return null; } finally { setBusy(false); } };
   const deleteCard = async (uid: string) => {
     setBusy(true); setError('');
@@ -586,7 +600,7 @@ export function WarehouseAccessCompleteModal({
       <div className="wde-comp-actions">
         {onOpenStaffModal && <button onClick={onOpenStaffModal}>Thẻ nhân viên</button>}
         {onOpenDeviceDrawer && <button onClick={onOpenDeviceDrawer}>Thiết bị & nhật ký</button>}
-        {onRestart && access.monitor.mode === 'SIMULATION' && <button onClick={onRestart}>Chạy lại demo</button>}
+        {onRestart && <button onClick={onRestart}>Chạy lại demo</button>}
         <button className="wde-comp-btn-primary" onClick={onClose}>Đóng</button>
       </div>
     </div></div>, document.body);

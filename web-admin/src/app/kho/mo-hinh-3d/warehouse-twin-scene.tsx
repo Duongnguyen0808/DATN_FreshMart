@@ -121,8 +121,24 @@ function sampleRoute(points: [number, number][], progress: number, corner = .4) 
   return { x: p.x, z: p.z, dx: chord.x, dz: chord.z };
 }
 
-function Label({ children, position, color = '#173d5b', size = .28 }: { children: string; position: [number,number,number]; color?: string; size?: number }) {
-  return <Billboard position={position}><Text font="/fonts/ibm-plex-sans.ttf" fontSize={size} color={color} outlineWidth={0.025} outlineColor="white" anchorX="center" anchorY="middle" maxWidth={5}>{children}</Text></Billboard>;
+function Label({ children, position, color = '#ffffff', bg = '#0f172a', border = '#14b8a6', size = .22 }: { children: string; position: [number,number,number]; color?: string; bg?: string; border?: string; size?: number }) {
+  const padX = Math.max(1.5, Math.min(5.6, children.length * size * 0.56 + 0.45));
+  const padY = size * 1.95;
+  return (
+    <Billboard position={position}>
+      <mesh position={[0, 0, -0.02]}>
+        <planeGeometry args={[padX + 0.08, padY + 0.07]} />
+        <meshBasicMaterial color={border} toneMapped={false} />
+      </mesh>
+      <mesh position={[0, 0, -0.01]}>
+        <planeGeometry args={[padX, padY]} />
+        <meshBasicMaterial color={bg} toneMapped={false} />
+      </mesh>
+      <Text font="/fonts/ibm-plex-sans.ttf" fontSize={size} color={color} anchorX="center" anchorY="middle" maxWidth={5.4}>
+        {children}
+      </Text>
+    </Billboard>
+  );
 }
 const RACK_POST_GEO = new THREE.BoxGeometry(0.11, 4, 0.11);
 const RACK_BEAM_GEO = new THREE.BoxGeometry(3.3, 0.11, 1.05);
@@ -228,9 +244,9 @@ function AccessDoor({ state, alert, phase, speedMultiplier = 1, onSelect, onComp
       <mesh position={[0, 1.28, 0.06]} castShadow><boxGeometry args={[0.52, 0.68, 0.26]}/><meshStandardMaterial color="#18333d" roughness={0.45}/></mesh>
       <mesh position={[0, 1.44, 0.2]}><boxGeometry args={[0.36, 0.18, 0.025]}/><meshBasicMaterial color={checkpoint}/></mesh>
       <mesh position={[0, 1.16, 0.2]}><boxGeometry args={[0.3, 0.22, 0.025]}/><meshStandardMaterial color="#e6f7f5" emissive={checkpoint} emissiveIntensity={phase === 'SCANNING' ? 0.5 : 0.15}/></mesh>
-      <Label position={[0, 1.92, 0.12]} size={0.14}>RFID · REED SWITCH</Label>
+      <Label position={[-0.65, 1.9, 0.22]} size={0.14} bg="#0f172a" border="#2dd4bf" color="#ffffff">TRẠM ĐỌC RFID</Label>
     </group>
-    <Label position={[3.8, 3.88, 0.48]} size={0.18} color={alert ? '#b23930' : '#0f5257'}>{alert ? 'CẢNH BÁO · CỬA KHO' : phase === 'OPENING' ? 'ĐANG MỞ · CỬA KHO' : phase === 'CLOSING' ? 'ĐANG ĐÓNG · CỬA KHO' : state === 'OPEN' ? 'ĐANG MỞ · CỬA KHO' : 'CỬA KHO ĐANG ĐÓNG'}</Label>
+    <Label position={[3.8, 3.92, 0.48]} size={0.18} bg={alert ? '#991b1b' : '#0f172a'} border={alert ? '#f87171' : '#2dd4bf'} color="#ffffff">{alert ? 'CẢNH BÁO · CỬA KHO' : phase === 'OPENING' ? 'ĐANG MỞ · CỬA KHO' : phase === 'CLOSING' ? 'ĐANG ĐÓNG · CỬA KHO' : state === 'OPEN' ? 'CỬA KHO ĐANG MỞ' : 'CỬA KHO ĐANG ĐÓNG'}</Label>
   </group>;
 }
 function WarehouseEmployee({ phase, doorOpen, employeeName, speedMultiplier = 1, onComplete, targetsRef }: { phase: AccessPhase; doorOpen: boolean; employeeName?: string; speedMultiplier?: number; onComplete?: (phase: AccessPhase) => void; targetsRef?: React.MutableRefObject<SceneTargets> }) {
@@ -342,7 +358,7 @@ function WarehouseEmployee({ phase, doorOpen, employeeName, speedMultiplier = 1,
         </group>
       </group>
     </group>
-    <Label position={[0,2.35,0]} size={.15} color="#16424a">{employeeName ? `${employeeName.toUpperCase()} · THẺ RFID` : 'NHÂN VIÊN · THẺ RFID'}</Label>
+    <Label position={[0,2.55,0]} size={.155} bg="#064e3b" border="#34d399" color="#ffffff">{employeeName ? `${employeeName.toUpperCase()} · THẺ RFID` : 'NHÂN VIÊN · THẺ RFID'}</Label>
   </group>;
 }
 function IndoorWarehouseWorker({ paused }: { paused: boolean }) {
@@ -385,7 +401,7 @@ function IndoorWarehouseWorker({ paused }: { paused: boolean }) {
 const TRUCK_STATES = new Set<DemoState>(['TRUCK_APPROACHING', 'TRUCK_DOCKING', 'DOCKED', 'TRUCK_UNLOADING', 'IN_TRANSIT', 'DESTINATION_ARRIVAL']);
 const DEST_FORK_STATES = new Set<DemoState>(['DESTINATION_PALLET_PICKUP', 'IOT_CAMERA_IN_SIMULATED', 'WAITING_RECEIVE_CONFIRM', 'RECEIVED', 'MOVE_TO_STORAGE', 'STORED']);
 const CAMERA_GATE_STATES = new Set<DemoState>(['IOT_CAMERA_SIMULATED', 'WAITING_CONFIRMATION', 'GOODS_RECEIVED', 'IOT_CAMERA_OUT_SIMULATED', 'IOT_CAMERA_IN_SIMULATED', 'WAITING_RECEIVE_CONFIRM']);
-const ACTIVE_ACCESS_PHASES = new Set<AccessPhase>(['APPROACH', 'SCANNING', 'VERIFYING', 'GRANTED', 'OPENING', 'ENTERING', 'WAITING_CLOSE', 'CLOSING']);
+const ACTIVE_ACCESS_PHASES = new Set<AccessPhase>(['WAITING_REAL', 'APPROACH', 'SCANNING', 'VERIFYING', 'GRANTED', 'OPENING', 'ENTERING', 'WAITING_CLOSE', 'WAITING_ALERT', 'CLOSING']);
 
 function SceneCameraDirector({
   phase,
@@ -497,7 +513,14 @@ function Warehouse({ site, index, onSelectItem, selectedItemId, onSelectZone, se
   const wallMat = <meshStandardMaterial color="#f4f7f9" map={corrugatedTex ?? undefined} roughness={.58} metalness={.16} />;
   const plinthMat = <meshStandardMaterial color="#1e293b" roughness={.55} metalness={.25} />;
   const fasciaMat = <meshStandardMaterial color={activeSite ? '#0f766e' : '#334155'} emissive={activeSite ? '#0d9488' : '#000000'} emissiveIntensity={activeSite ? 0.14 : 0} roughness={.38} metalness={.32} />;
-  const effectiveDoorState: 'OPEN' | 'CLOSED' | 'UNKNOWN' = index > 0 || transferMode || (demoState !== 'IDLE' && demoState !== 'COMPLETE') || ['OPENING', 'ENTERING', 'WAITING_ALERT'].includes(accessEmployeePhase ?? 'IDLE') ? 'OPEN' : accessEmployeePhase === 'CLOSING' ? 'CLOSED' : (accessDoorState ?? 'CLOSED');
+  const effectiveDoorState: 'OPEN' | 'CLOSED' | 'UNKNOWN' =
+    index > 0 || transferMode || (demoState !== 'IDLE' && demoState !== 'COMPLETE') || ['OPENING', 'ENTERING', 'WAITING_CLOSE', 'WAITING_ALERT'].includes(accessEmployeePhase ?? 'IDLE')
+      ? 'OPEN'
+      : ['WAITING_REAL', 'APPROACH', 'SCANNING', 'VERIFYING', 'GRANTED', 'CLOSING', 'COMPLETE'].includes(accessEmployeePhase ?? 'IDLE')
+        ? 'CLOSED'
+        : accessEmployeePhase === 'ALERT'
+          ? 'OPEN'
+          : 'CLOSED';
   return <group position={[0,0,z]}>
     <WarehouseDetails paused={paused}/>
     <AccessDoor state={effectiveDoorState} alert={!!accessAlert && demoState === 'IDLE'} phase={accessEmployeePhase ?? 'IDLE'} speedMultiplier={speedMultiplier} onSelect={onSelectDoor} onComplete={onAccessMotionComplete}/>
@@ -554,12 +577,12 @@ function Warehouse({ site, index, onSelectItem, selectedItemId, onSelectZone, se
       <mesh position={[x,1.8,6.82]}><boxGeometry args={[.16,3.6,.4]}/><meshStandardMaterial color="#2f4d5c" roughness={.55}/></mesh>
       <mesh position={[x,.42,7.05]} castShadow><cylinderGeometry args={[.1,.12,.84,10]}/><meshStandardMaterial color="#f59e0b" roughness={.45}/></mesh>
     </group>)}
-    <Billboard position={[0,5.9,6.98]}>
-      <mesh position={[0,0,-.02]}><boxGeometry args={[6.44,.98,.1]}/><meshStandardMaterial color={activeSite ? '#0f766e' : '#334155'} roughness={.4}/></mesh>
-      <mesh position={[0,0,0]}><boxGeometry args={[6.24,.82,.12]}/><meshStandardMaterial color="#ffffff" roughness={.6}/></mesh>
-      <mesh position={[-2.94,0,.07]}><boxGeometry args={[.14,.62,.02]}/><meshBasicMaterial color={activeSite ? '#14b8a6' : '#64748b'}/></mesh>
-      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.13,.085]} fontSize={.26} color="#0f172a" anchorX="center" anchorY="middle" maxWidth={5.6}>{site.name}</Text>
-      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,-.17,.085]} fontSize={.13} color="#0f766e" anchorX="center" anchorY="middle" maxWidth={5.6}>{`${site.storeName} · ${site.code}`}</Text>
+    <Billboard position={[0,5.95,6.98]}>
+      <mesh position={[0,0,-.02]}><boxGeometry args={[6.64,1.08,.1]}/><meshBasicMaterial color={activeSite ? '#0f766e' : '#1e293b'} toneMapped={false}/></mesh>
+      <mesh position={[0,0,0]}><boxGeometry args={[6.4,0.9,.12]}/><meshBasicMaterial color="#ffffff" toneMapped={false}/></mesh>
+      <mesh position={[-3.02,0,.07]}><boxGeometry args={[.16,.68,.02]}/><meshBasicMaterial color={activeSite ? '#0d9488' : '#475569'} toneMapped={false}/></mesh>
+      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.15,.085]} fontSize={.3} color="#0f172a" anchorX="center" anchorY="middle" maxWidth={5.8}>{site.name}</Text>
+      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,-.18,.085]} fontSize={.155} color="#0f766e" anchorX="center" anchorY="middle" maxWidth={5.8}>{`${site.storeName} · ${site.code}`}</Text>
     </Billboard>
     {/* Two dense rack banks leave the west aisle clear for the camera-to-storage forklift route. */}
     {[-3,.5].map((rackZ,row)=>[-1.8,2.2,6.2].map((rackX,col)=><Rack key={`${row}-${col}`} x={rackX} z={rackZ} items={stocks.slice(row*3+col).concat(stocks.slice(0,row*3+col))} onSelect={onSelectItem} selectedItemId={selectedItemId}/>))}
@@ -599,14 +622,15 @@ function CameraGate({x,z,zone,selected,active,onSelect}:{x:number;z:number;zone:
       <mesh position={[0,-.48,-.08]} castShadow><boxGeometry args={[.48,.5,.22]}/><meshStandardMaterial color="#e4edf1" metalness={.2}/></mesh>
       <mesh ref={led} position={[.15,-.47,.04]}><sphereGeometry args={[.055,12,10]}/><meshBasicMaterial color="#7897a8"/></mesh>
     </group>
-    <Billboard position={[0,3.52,.68]}>
-      <mesh><boxGeometry args={[2.82,.64,.06]}/><meshBasicMaterial color={accent}/></mesh>
-      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.12,.055]} fontSize={.17} color="#ffffff" anchorX="center" anchorY="middle" maxWidth={2.6}>{title}</Text>
-      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,-.13,.055]} fontSize={.11} color="#ffffff" anchorX="center" anchorY="middle" maxWidth={2.6}>{receiving?(active?'ĐỐI CHIẾU MÃ KIỆN':'ĐƯA TEM QR VÀO CAMERA'):'QUÉT MÃ XUẤT KHO'}</Text>
+    <Billboard position={[0,3.58,.68]}>
+      <mesh position={[0,0,-0.02]}><boxGeometry args={[3.16,.84,.05]}/><meshBasicMaterial color={receiving ? '#14b8a6' : '#fb923c'} toneMapped={false}/></mesh>
+      <mesh><boxGeometry args={[3.02,.72,.06]}/><meshBasicMaterial color={receiving ? '#042f2e' : '#431407'} toneMapped={false}/></mesh>
+      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.13,.055]} fontSize={.2} color="#ffffff" anchorX="center" anchorY="middle" maxWidth={2.85}>{title}</Text>
+      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,-.15,.055]} fontSize={.125} color={receiving ? '#99f6e4' : '#fde68a'} anchorX="center" anchorY="middle" maxWidth={2.85}>{receiving?(active?'ĐANG ĐỐI CHIẾU MÃ KIỆN':'ĐƯA TEM QR VÀO CAMERA'):'QUÉT MÃ XUẤT KHO'}</Text>
     </Billboard>    {[-1,1].map((side)=><mesh key={side} rotation={[-Math.PI/2,0,0]} position={[side*1.28,.018,0]}><planeGeometry args={[.045,2.35]}/><meshBasicMaterial color={accent} transparent opacity={selected||active?.62:.3}/></mesh>)}
     {[-1,1].map((side)=><mesh key={`end-${side}`} rotation={[-Math.PI/2,0,0]} position={[0,.018,side*1.18]}><planeGeometry args={[2.6,.045]}/><meshBasicMaterial color={accent} transparent opacity={selected||active?.62:.3}/></mesh>)}
     <mesh ref={ring} rotation={[-Math.PI/2,0,0]} position={[0,.02,0]}><planeGeometry args={[2.3,2.1]}/><meshBasicMaterial color={accent} transparent opacity={.15} depthWrite={false}/></mesh>
-    <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.035,.4]} rotation={[-Math.PI/2,0,0]} fontSize={.25} color="#f5fffa">{receiving?'01 · NHẬP':'02 · XUẤT'}</Text>
+    <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.035,.4]} rotation={[-Math.PI/2,0,0]} fontSize={.26} color={receiving ? '#064e3b' : '#7c2d12'} outlineWidth={0.025} outlineColor="#ffffff">{receiving?'01 · NHẬP':'02 · XUẤT'}</Text>
   </group>;
 }
 function ActiveVehicles({ state, paused, runId, callback, product, inventory, destinationZ, transferMode, speedMultiplier = 1, targetsRef }: { state:DemoState; paused:boolean; runId:number; callback:(s:DemoState)=>void; product:Props['demoProduct']; inventory?:Inventory; destinationZ:number; transferMode:boolean; speedMultiplier?: number; targetsRef?: React.MutableRefObject<SceneTargets> }) {

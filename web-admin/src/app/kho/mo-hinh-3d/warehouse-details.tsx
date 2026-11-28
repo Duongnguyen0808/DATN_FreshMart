@@ -69,12 +69,12 @@ export function WarehouseDetails({ paused = false }: { paused?: boolean }) {
       {[-1.1, 1.1].map(x => <mesh key={x} position={[x, .55, -2]} castShadow><boxGeometry args={[.12, 1.1, .8]}/><meshStandardMaterial color="#526773"/></mesh>)}
       <mesh position={[.5, 1.53, -2.3]} castShadow><boxGeometry args={[.75, .55, .08]}/><meshStandardMaterial color="#243e48"/></mesh>
       <mesh position={[.5, 1.53, -2.25]}><planeGeometry args={[.64, .43]}/><meshBasicMaterial color="#77b2b0"/></mesh>
-      <Text font="/fonts/ibm-plex-sans.ttf" position={[0, 2.3, -2.5]} fontSize={.22} color="#244c50">KIỂM HÀNG · ĐÓNG GÓI</Text>
+      <Text font="/fonts/ibm-plex-sans.ttf" position={[0, 2.35, -2.5]} fontSize={.24} color="#0f172a" outlineWidth={0.026} outlineColor="#ffffff">KIỂM HÀNG · ĐÓNG GÓI</Text>
       {[0, 1, 2, 3].map(level => <group key={level} position={[0, .12 + level*.2, 1.5]}>
         {[-.6, 0, .6].map(z => <mesh key={z} position={[0, 0, z]} castShadow><boxGeometry args={[2, .09, .2]}/><meshStandardMaterial color="#b78d5f"/></mesh>)}
         {[-.8, .8].map(x => <mesh key={x} position={[x, -.07, 0]} castShadow><boxGeometry args={[.16, .09, 1.5]}/><meshStandardMaterial color="#98744e"/></mesh>)}
       </group>)}
-      <Text font="/fonts/ibm-plex-sans.ttf" position={[0, .02, 2.8]} rotation={[-Math.PI/2, 0, 0]} fontSize={.24} color="#355e60">PALLET RỖNG</Text>
+      <Text font="/fonts/ibm-plex-sans.ttf" position={[0, .025, 2.8]} rotation={[-Math.PI/2, 0, 0]} fontSize={.26} color="#0f172a" outlineWidth={0.026} outlineColor="#ffffff">PALLET RỖNG</Text>
     </group>
     <group position={[7.8, .65, 5.3]}>
       <mesh castShadow><cylinderGeometry args={[.15, .15, .75, 12]}/><meshStandardMaterial color="#c84236"/></mesh>
