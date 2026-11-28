@@ -37,6 +37,8 @@ web-admin/retail-mobile.png
 # Local hardware credentials
 iot/esp32-rc522/config.local.h
 iot/esp32-cam/config.local.h
+iot/wifi-autosync.log
+iot/wifi-autosync.pid
 iot/esp32-cam/.pio/
 iot/quirc-source-backup/
 

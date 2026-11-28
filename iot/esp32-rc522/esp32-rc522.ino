@@ -318,16 +318,54 @@ void pollSerialProvisioning() {
     if (wifiChanged || WiFi.status() != WL_CONNECTED || WiFi.SSID() != runtimeSsid) {
       WiFi.disconnect(false, true);
       delay(80);
-      WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
+      if (runtimePassword.length() > 0) WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
+      else WiFi.begin(runtimeSsid.c_str());
     }
     ensureRfidReady();
     printSerialStatus("FM_SYNC_ACK:");
   }
 }
 
+void selectBestAvailableWifi() {
+  WiFi.mode(WIFI_STA);
+  int count = WiFi.scanNetworks(false, false, false, 180);
+  if (count <= 0) {
+    WiFi.scanDelete();
+    return;
+  }
+  for (int i = 0; i < count; ++i) {
+    if (WiFi.SSID(i) == runtimeSsid && runtimeSsid.length() > 0) {
+      WiFi.scanDelete();
+      return;
+    }
+  }
+#ifdef HAS_KNOWN_WIFI_NETWORKS
+  int bestRssi = -999;
+  const KnownWifiEntry *bestMatch = nullptr;
+  for (int i = 0; i < count; ++i) {
+    String scanned = WiFi.SSID(i);
+    int rssi = WiFi.RSSI(i);
+    for (size_t k = 0; k < KNOWN_WIFI_COUNT; ++k) {
+      if (scanned == KNOWN_WIFI_NETWORKS[k].ssid && rssi > bestRssi) {
+        bestRssi = rssi;
+        bestMatch = &KNOWN_WIFI_NETWORKS[k];
+      }
+    }
+  }
+  if (bestMatch) {
+    runtimeSsid = bestMatch->ssid;
+    runtimePassword = bestMatch->password;
+    Serial.printf("Auto-matched laptop Wi-Fi profile in range: %s (%d dBm)\n", runtimeSsid.c_str(), bestRssi);
+  }
+#endif
+  WiFi.scanDelete();
+}
+
 void connectWifi() {
   WiFi.mode(WIFI_STA);
-  WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
+  selectBestAvailableWifi();
+  if (runtimePassword.length() > 0) WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
+  else WiFi.begin(runtimeSsid.c_str());
   Serial.printf("Connecting to Wi-Fi (%s)", runtimeSsid.c_str());
   const uint32_t start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 14000) {

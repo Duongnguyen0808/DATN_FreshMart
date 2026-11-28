@@ -60,8 +60,7 @@ void loadSavedWifiConfig() {
   String savedApi = wifiPrefs.getString("apiUrl", "");
   wifiPrefs.end();
 
-  // Always prefer compiled WIFI_SSID primary network on boot; keep savedSsid only if WIFI_SSID is empty.
-  if (String(WIFI_SSID).length() == 0 && savedSsid.length() > 0) {
+  if (savedSsid.length() > 0) {
     runtimeSsid = savedSsid;
     runtimePassword = savedPass;
   }
@@ -73,6 +72,43 @@ void loadSavedWifiConfig() {
   } else {
     runtimeApiUrl = API_URL;
   }
+}
+
+void selectBestAvailableWifi() {
+  WiFi.mode(WIFI_STA);
+  int count = WiFi.scanNetworks(false, false, false, 180);
+  if (count <= 0) {
+    WiFi.scanDelete();
+    return;
+  }
+  // 1) If runtimeSsid (most recently synced from laptop) is visible in range, prefer it immediately!
+  for (int i = 0; i < count; ++i) {
+    if (WiFi.SSID(i) == runtimeSsid && runtimeSsid.length() > 0) {
+      WiFi.scanDelete();
+      return;
+    }
+  }
+#ifdef HAS_KNOWN_WIFI_NETWORKS
+  // 2) Otherwise pick the strongest laptop Wi-Fi profile currently in range!
+  int bestRssi = -999;
+  const KnownWifiEntry *bestMatch = nullptr;
+  for (int i = 0; i < count; ++i) {
+    String scanned = WiFi.SSID(i);
+    int rssi = WiFi.RSSI(i);
+    for (size_t k = 0; k < KNOWN_WIFI_COUNT; ++k) {
+      if (scanned == KNOWN_WIFI_NETWORKS[k].ssid && rssi > bestRssi) {
+        bestRssi = rssi;
+        bestMatch = &KNOWN_WIFI_NETWORKS[k];
+      }
+    }
+  }
+  if (bestMatch) {
+    runtimeSsid = bestMatch->ssid;
+    runtimePassword = bestMatch->password;
+    Serial.printf("Auto-matched laptop Wi-Fi profile in range: %s (%d dBm)\n", runtimeSsid.c_str(), bestRssi);
+  }
+#endif
+  WiFi.scanDelete();
 }
 
 void saveWifiConfig(const String &ssid, const String &pass, const String &apiUrl) {
@@ -97,12 +133,13 @@ void applyWifiSyncPayload(const String &payload, bool overHttp = false) {
     nextApi = "http://" + hostIp + ":4000/api/v1/iot/events";
   }
   bool wifiChanged = false;
-  if (nextSsid.length() > 0 && (nextSsid != runtimeSsid || (nextPass.length() > 0 && nextPass != runtimePassword))) {
+  if (nextSsid.length() > 0 && (nextSsid != runtimeSsid || nextPass != runtimePassword)) {
     runtimeSsid = nextSsid;
     runtimePassword = nextPass;
     wifiChanged = true;
   }
-  if (nextApi.startsWith("http://") || nextApi.startsWith("https://")) {
+  const bool compiledIsHttps = String(API_URL).startsWith("https://");
+  if (nextApi.startsWith("https://") || (!compiledIsHttps && nextApi.startsWith("http://"))) {
     runtimeApiUrl = nextApi;
   }
   saveWifiConfig(runtimeSsid, runtimePassword, runtimeApiUrl);
@@ -111,7 +148,8 @@ void applyWifiSyncPayload(const String &payload, bool overHttp = false) {
     lastConnect = millis();
     WiFi.disconnect(false, true);
     delay(40);
-    WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
+    if (runtimePassword.length() > 0) WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
+    else WiFi.begin(runtimeSsid.c_str());
   }
   printSerialStatus("FM_SYNC_ACK:");
 }
@@ -457,14 +495,16 @@ void setup() {
   if (!previewLock) { cameraReady = false; return; }
 
   pollSerialProvisioning();
-  Serial.printf("Camera initialized. Connecting Wi-Fi (%s)...\n", runtimeSsid.c_str());
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(false);
   esp_wifi_set_ps(WIFI_PS_NONE);
+  selectBestAvailableWifi();
+  Serial.printf("Camera initialized. Connecting Wi-Fi (%s)...\n", runtimeSsid.c_str());
   lastConnect = millis();
-  WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
+  if (runtimePassword.length() > 0) WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
+  else WiFi.begin(runtimeSsid.c_str());
 }
 
 void loop() {
@@ -474,16 +514,11 @@ void loop() {
     previewAddressPrinted = false;
     if (millis() - lastConnect > 9000) {
       lastConnect = millis();
-      if (!triedFallbackWifi && runtimeSsid != String(WIFI_SSID)) {
-        triedFallbackWifi = true;
-        runtimeSsid = WIFI_SSID;
-        runtimePassword = WIFI_PASSWORD;
-        WiFi.disconnect(false, true);
-        delay(40);
-        WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
-      } else {
-        WiFi.reconnect();
-      }
+      selectBestAvailableWifi();
+      WiFi.disconnect(false, true);
+      delay(40);
+      if (runtimePassword.length() > 0) WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
+      else WiFi.begin(runtimeSsid.c_str());
     }
     delay(40);
     return;
