@@ -196,4 +196,24 @@ if (prodColCheck.recordset[0]?.collation_name !== 'Latin1_General_100_CI_AI') {
   console.log('[init-db] Accent-insensitive collation upgrade complete.');
 }
 
+// Ensure dbo.product_code_sequence exists and is ahead of MAX(products.code)
+await pool.request().query(`
+  IF NOT EXISTS (SELECT 1 FROM sys.sequences WHERE name = 'product_code_sequence' AND schema_id = SCHEMA_ID('dbo'))
+  BEGIN
+    DECLARE @start BIGINT = ISNULL((SELECT MAX(TRY_CAST([code] AS BIGINT)) FROM dbo.[products] WHERE TRY_CAST([code] AS BIGINT) IS NOT NULL), 100000) + 1;
+    DECLARE @sql NVARCHAR(400) = N'CREATE SEQUENCE dbo.product_code_sequence AS BIGINT START WITH ' + CAST(@start AS NVARCHAR(30)) + N' INCREMENT BY 1 NO CACHE;';
+    EXEC sp_executesql @sql;
+  END
+  ELSE
+  BEGIN
+    DECLARE @maxCode BIGINT = ISNULL((SELECT MAX(TRY_CAST([code] AS BIGINT)) FROM dbo.[products] WHERE TRY_CAST([code] AS BIGINT) IS NOT NULL), 100000);
+    DECLARE @curVal BIGINT = (SELECT CAST(current_value AS BIGINT) FROM sys.sequences WHERE name = 'product_code_sequence' AND schema_id = SCHEMA_ID('dbo'));
+    IF @curVal <= @maxCode
+    BEGIN
+      DECLARE @restartSql NVARCHAR(400) = N'ALTER SEQUENCE dbo.product_code_sequence RESTART WITH ' + CAST(@maxCode + 1 AS NVARCHAR(30)) + N';';
+      EXEC sp_executesql @restartSql;
+    END
+  END
+`);
+
 await pool.close();

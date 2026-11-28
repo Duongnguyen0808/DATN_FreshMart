@@ -380,6 +380,32 @@ iotRoutes.post('/iot/inbound-parcels/prepare-orders', authenticate, requirePermi
   res.json(ok(await prepareExistingCameraParcels(req.currentUser, input.warehouseId)));
 });
 
+iotRoutes.post('/iot/inbound-parcels/scan-detect', authenticate, requirePermission('purchase_orders.receive'), async (req, res) => {
+  const input = z.object({
+    tagId: z.string().trim().min(2).max(100),
+    warehouseId: z.string().uuid(),
+    deviceId: z.string().trim().min(2).max(100).optional(),
+    via: z.enum(['WEBCAM', 'MANUAL']).default('WEBCAM'),
+  }).strict().parse(req.body);
+  const cleanTag = input.tagId.toUpperCase();
+  const parcel = await prisma.iotInboundParcel.findUnique({ where: { tagId: cleanTag } });
+  const result = await ingestEvent(
+    {
+      eventId: `web-scan-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      deviceId: input.deviceId ?? parcel?.deviceId ?? 'FRESHMART-CAMERA-IN-01',
+      tagId: cleanTag,
+      eventType: 'CAMERA_CODE_DETECTED',
+      warehouseId: input.warehouseId,
+      timestamp: new Date(),
+      payload: { format: 'QR_CODE', scanVia: input.via, resolveDemoSession: true },
+    },
+    'DEVICE',
+    req.currentUser.id,
+    req.currentUser.globalAccess ? undefined : req.currentUser.stores.map(s => s.id),
+  );
+  res.status(result.duplicate ? 200 : 202).json(ok({ ...result, waitingForConfirmation: result.event.automationStatus === 'WAITING_CONFIRMATION' }));
+});
+
 iotRoutes.post('/iot/events/:id/confirm', authenticate, requirePermission('purchase_orders.receive'), async (req, res) => {
   const input = z.object({ expiresAt: z.string().date().nullable(), noExpiry: z.boolean() }).strict().refine(v => Boolean(v.expiresAt) !== v.noExpiry).optional().parse(Object.keys(req.body).length ? req.body : undefined);
   const event = await processInboundEvent(z.string().uuid().parse(req.params.id), req.currentUser, input);

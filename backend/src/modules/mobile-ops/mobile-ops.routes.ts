@@ -6,6 +6,7 @@ import {
   createIncidentReport,
   createQuickStocktake,
   getDailyChecklist,
+  getYearlyChecklistOverview,
   listIncidentReports,
   listPersonalActivities,
   listQuickStocktakes,
@@ -32,6 +33,16 @@ const optionalUuid = z
   .transform((v) => v || undefined);
 
 // 1. Daily Operations Checklist
+mobileOpsRoutes.get('/mobile-ops/checklist/year', requirePermission('inventory.read'), async (req, res) => {
+  const q = z
+    .object({
+      storeId: optionalUuid,
+      year: z.coerce.number().int().min(2020).max(2100).optional(),
+    })
+    .parse(req.query);
+  res.json(ok(await getYearlyChecklistOverview(req.currentUser, q.storeId, q.year)));
+});
+
 mobileOpsRoutes.get('/mobile-ops/checklist', requirePermission('inventory.read'), async (req, res) => {
   const q = z
     .object({

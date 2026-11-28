@@ -119,7 +119,7 @@ function GoodsReceiptsPage() {
 
   return <div className="suite-page goods-receipts-page">
     <PageHeader
-      breadcrumbs={['Nhập hàng & nhà cung cấp', 'Nhập hàng']}
+      breadcrumbs={['Nhập hàng và nhà cung cấp', 'Nhập hàng']}
       title="Nhập hàng"
       description="Chọn nhà cung cấp, sản phẩm và xác nhận số lượng thực nhận để cập nhật kho."
       actions={canCreate ? <ActionButton tone="approve" onClick={() => { resetForm(); setFormOpen(true); }}><Icon name="add"/> Nhập hàng mới</ActionButton> : undefined}

@@ -130,10 +130,8 @@ export function useWarehouseDoor(warehouseId: string, speedMultiplier: number = 
   const openLimit = monitor.mode === 'SIMULATION' ? monitor.simulationDoorOpenSeconds ?? 10 : monitor.maxDoorOpenSeconds ?? 30;
 
   useEffect(() => {
-    if (!busy && phase === 'IDLE' && monitor.mode === 'REAL_IOT' && activeAlerts.length && door.state === 'OPEN') {
-      setPhase('ALERT'); setNotice(activeAlerts[0].message);
-    }
-  }, [busy, phase, monitor, door.state, activeAlerts]);
+    // Không tự nhảy sang trạng thái cảnh báo khi đang ở màn hình chờ bình thường
+  }, []);
 
   const simulate = useCallback(async (body: object) => {
     if (!warehouseId) throw new Error('Hãy chọn kho.');
@@ -407,8 +405,8 @@ export function WarehouseCardStaffModal({
       <div className="wde-modal" role="dialog" aria-modal="true" aria-labelledby="wde-modal-title">
         <header className="wde-modal-header">
           <div>
-            <div className="wde-modal-badge">KHO & THẺ RFID</div>
-            <h2 id="wde-modal-title">Quản lý & Gán thẻ RFID cho nhân viên</h2>
+            <div className="wde-modal-badge">KHO VÀ THẺ RFID</div>
+            <h2 id="wde-modal-title">Quản lý và gán thẻ RFID cho nhân viên</h2>
             <small>{warehouseName} · Dữ liệu lưu trực tiếp vào cơ sở dữ liệu</small>
           </div>
           <button type="button" className="wde-modal-close" onClick={onClose} aria-label="Đóng">×</button>
@@ -587,21 +585,70 @@ export function WarehouseAccessCompleteModal({
   if (!isOpen) return null;
 
   const info = access.sessionInfo;
-  return createPortal(<div className="wde-complete-backdrop">
-    <div className="wde-complete-card" role="dialog" aria-modal="true" aria-labelledby="access-complete-title">
-      <div className="wde-comp-hero"><span className="wde-comp-pill">NHẬT KÝ TRUY CẬP CỬA KHO</span>
-        <h2 id="access-complete-title">Đã ghi nhận cửa đóng</h2>
-        <p>{warehouseName} · {access.door.name}</p></div>
-      {info && <div className="wde-comp-nav-list">
-        <p><strong>{info.employeeName}</strong> · Thẻ {info.cardUid}</p>
-        <p>Xác thực: {time(info.scanTime)} · Mở cửa: {time(info.doorOpenTime)} · Đóng cửa: {time(info.doorCloseTime)}</p>
-        <p>Thời gian cửa mở: {info.openDurationSeconds} giây.</p>
-      </div>}
-      <div className="wde-comp-actions">
-        {onOpenStaffModal && <button onClick={onOpenStaffModal}>Thẻ nhân viên</button>}
-        {onOpenDeviceDrawer && <button onClick={onOpenDeviceDrawer}>Thiết bị & nhật ký</button>}
-        {onRestart && <button onClick={onRestart}>Chạy lại demo</button>}
-        <button className="wde-comp-btn-primary" onClick={onClose}>Đóng</button>
+  return createPortal(
+    <div className="wde-complete-backdrop" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="wde-complete-card" role="dialog" aria-modal="true" aria-labelledby="access-complete-title">
+        <div className="wde-comp-hero">
+          <span className="wde-comp-pill">NHẬT KÝ TRUY CẬP CỬA KHO</span>
+          <h2 id="access-complete-title">Đã ghi nhận cửa đóng</h2>
+          <p className="wde-comp-sub-hero">Phiên kiểm soát ra vào kho hoàn tất và đã lưu nhật ký hệ thống.</p>
+        </div>
+        <div className="wde-comp-table-wrap">
+          <table className="wde-comp-table">
+            <tbody>
+              <tr>
+                <th>Kho và cửa kiểm soát</th>
+                <td><strong>{warehouseName}</strong> · {info?.doorName ?? access.door.name}</td>
+              </tr>
+              {info && (
+                <>
+                  <tr>
+                    <th>Nhân viên xác thực</th>
+                    <td><strong>{info.employeeName}</strong></td>
+                  </tr>
+                  <tr>
+                    <th>Mã thẻ RFID và thiết bị</th>
+                    <td><code>{info.cardUid}</code> · Thiết bị <code>{info.deviceCode}</code></td>
+                  </tr>
+                  <tr>
+                    <th>Thời gian xác thực</th>
+                    <td>{time(info.scanTime)}</td>
+                  </tr>
+                  <tr>
+                    <th>Thời điểm mở / đóng cửa</th>
+                    <td>Mở lúc <strong>{time(info.doorOpenTime)}</strong> · Đóng lúc <strong>{time(info.doorCloseTime)}</strong></td>
+                  </tr>
+                  <tr>
+                    <th>Tổng thời gian cửa mở</th>
+                    <td><strong className="wde-ok-inline">{info.openDurationSeconds} giây</strong></td>
+                  </tr>
+                </>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="wde-comp-actions">
+          {onOpenStaffModal && (
+            <button type="button" className="wde-comp-btn-secondary" onClick={() => { onClose(); onOpenStaffModal(); }}>
+              Thẻ nhân viên
+            </button>
+          )}
+          {onOpenDeviceDrawer && (
+            <button type="button" className="wde-comp-btn-secondary" onClick={() => { onClose(); onOpenDeviceDrawer(); }}>
+              Thiết bị và nhật ký
+            </button>
+          )}
+          {onRestart && (
+            <button type="button" className="wde-comp-btn-secondary" onClick={onRestart}>
+              Chạy lại demo
+            </button>
+          )}
+          <button type="button" className="wde-comp-btn-primary" onClick={onClose}>
+            Đóng
+          </button>
+        </div>
       </div>
-    </div></div>, document.body);
+    </div>,
+    document.body,
+  );
 }

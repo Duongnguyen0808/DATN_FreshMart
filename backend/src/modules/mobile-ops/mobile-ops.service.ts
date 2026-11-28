@@ -6,13 +6,13 @@ const DEFAULT_DAILY_TASKS = [
   {
     sortOrder: 1,
     category: 'FEFO',
-    title: 'Kiểm tra hàng cận hạn & hết hạn',
+    title: 'Kiểm tra hàng cận hạn và hết hạn',
     description: 'Rà soát các lô hàng còn dưới 7 ngày sử dụng trên kệ bán lẻ và khu cách ly.',
   },
   {
     sortOrder: 2,
     category: 'SHELF',
-    title: 'Kiểm tra hàng hóa & bảng giá trên kệ',
+    title: 'Kiểm tra hàng hóa và bảng giá trên kệ',
     description: 'Đảm bảo các mặt hàng bán chạy đủ tồn trưng bày, tem giá khớp hệ thống.',
   },
   {
@@ -30,7 +30,7 @@ const DEFAULT_DAILY_TASKS = [
   {
     sortOrder: 5,
     category: 'IOT',
-    title: 'Kiểm tra thiết bị & an ninh cửa kho',
+    title: 'Kiểm tra thiết bị và an ninh cửa kho',
     description: 'Xác nhận trạng thái ESP32-CAM, đầu đọc RFID RC522 và cảm biến cửa kho hoạt động ổn định.',
   },
 ];
@@ -107,6 +107,69 @@ export async function getDailyChecklist(user: CurrentUser, storeId?: string, dat
       completed: completedCount,
       percent: items.length > 0 ? Math.round((completedCount / items.length) * 100) : 0,
     },
+  };
+}
+
+export async function getYearlyChecklistOverview(user: CurrentUser, storeId?: string, year?: number) {
+  const targetStoreId = await resolveTargetStoreId(user, storeId);
+  const today = todayDateKey();
+  const targetYear = year && year >= 2020 && year <= 2100 ? year : Number(today.slice(0, 4));
+  const prefix = `${targetYear}-`;
+
+  const rows = await prisma.dailyChecklistItem.findMany({
+    where: { storeId: targetStoreId, dateKey: { startsWith: prefix } },
+    select: {
+      dateKey: true,
+      completed: true,
+      completedByName: true,
+      completedAt: true,
+    },
+  });
+
+  const grouped = new Map<
+    string,
+    { total: number; completed: number; actors: Set<string>; latestAt: string | null }
+  >();
+
+  for (const row of rows) {
+    let entry = grouped.get(row.dateKey);
+    if (!entry) {
+      entry = { total: 0, completed: 0, actors: new Set(), latestAt: null };
+      grouped.set(row.dateKey, entry);
+    }
+    entry.total += 1;
+    if (row.completed) {
+      entry.completed += 1;
+      if (row.completedByName) entry.actors.add(row.completedByName);
+      if (row.completedAt) {
+        const iso = row.completedAt.toISOString();
+        if (!entry.latestAt || iso > entry.latestAt) entry.latestAt = iso;
+      }
+    }
+  }
+
+  const recordedDays: Record<
+    string,
+    { total: number; completed: number; percent: number; actors: string[]; latestAt: string | null }
+  > = {};
+
+  for (const [dateKey, entry] of grouped.entries()) {
+    const total = Math.max(entry.total, DEFAULT_DAILY_TASKS.length);
+    recordedDays[dateKey] = {
+      total,
+      completed: entry.completed,
+      percent: total > 0 ? Math.round((entry.completed / total) * 100) : 0,
+      actors: Array.from(entry.actors),
+      latestAt: entry.latestAt,
+    };
+  }
+
+  return {
+    storeId: targetStoreId,
+    year: targetYear,
+    today,
+    totalTasksPerDay: DEFAULT_DAILY_TASKS.length,
+    recordedDays,
   };
 }
 

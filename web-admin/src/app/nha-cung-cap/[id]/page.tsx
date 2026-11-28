@@ -19,7 +19,7 @@ import * as supplierApi from '../../../lib/suppliers-api';
 type SupplierTab = 'profile' | 'payables' | 'purchases';
 const tabs: TabItem<SupplierTab>[] = [
   { value: 'profile', label: 'Tổng quan', tone: 'blue' },
-  { value: 'payables', label: 'Công nợ & thanh toán', tone: 'red' },
+  { value: 'payables', label: 'Công nợ và thanh toán', tone: 'red' },
   { value: 'purchases', label: 'Lịch sử nhập hàng', tone: 'violet' },
 ];
 const money = (value: number) => `${new Intl.NumberFormat('vi-VN').format(Math.round(value))} đ`;

@@ -1,6 +1,6 @@
 'use client';
 import { PosCatalog, PosQuantity } from '../../../components/invoices/pos-catalog';
-import { ProductIdentity, ProductImage } from '../../../components/ui/product-image';
+import { ProductIdentity } from '../../../components/ui/product-image';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -29,7 +29,6 @@ import {
 import { printInvoice } from '../../../lib/print-invoice';
 import { getWarehouses, type Warehouse } from '../../../lib/organization-api';
 import { getShifts, type Shift } from '../../../lib/shifts-api';
-import { getDemandForecast, getShortageAlerts, runDemandForecast, type ForecastInventoryAdvice } from '../../../lib/forecasts-api';
 import { extractBarcodeQueryFromText } from '../../../lib/pos-camera-scanner';
 
 type CartLine = { stock: Inventory; quantity: number };
@@ -127,8 +126,6 @@ function NewInvoicePage() {
   const [query, setQuery] = useState('');
   const [stockLoading, setStockLoading] = useState(false);
   const [stockRows, setStockRows] = useState<Inventory[]>([]);
-  const [aiShortages, setAiShortages] = useState<ForecastInventoryAdvice[]>([]);
-  const [aiShortagesLoading, setAiShortagesLoading] = useState(false);
 
   // Multi-tab Hold Bills state (single source of truth for all open tickets)
   const [orderTabs, setOrderTabs] = useState<PosOrderTab[]>(() => [createEmptyOrderTab(1)]);
@@ -386,41 +383,6 @@ function NewInvoicePage() {
   }, [warehouseId, orderTabs, handleCreateHoldTab]);
 
   useEffect(() => {
-    const storeId = selectedShift?.storeId;
-    if (!storeId) {
-      setAiShortages([]);
-      return;
-    }
-    let active = true;
-    const refresh = async (ensureDailyForecast = false) => {
-      try {
-        if (ensureDailyForecast) {
-          const current = await getDemandForecast(storeId, 14);
-          const generatedDay =
-            current.run && new Date(current.run.generatedAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
-          const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
-          if (!current.run || generatedDay !== today) await runDemandForecast(storeId, 14);
-        }
-        const result = await getShortageAlerts(storeId, 14);
-        if (active) setAiShortages(result.items);
-      } catch {
-        if (active) setAiShortages([]);
-      } finally {
-        if (active) setAiShortagesLoading(false);
-      }
-    };
-    setAiShortagesLoading(true);
-    void refresh(true);
-    const timer = window.setInterval(() => {
-      void refresh(false);
-    }, 60_000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [selectedShift?.storeId]);
-
-  useEffect(() => {
     if (!warehouseId) {
       setFefoPromoOptions([]);
       setFefoPromoError('');
@@ -521,9 +483,9 @@ function NewInvoicePage() {
     for (const opt of fefoPromoOptions) {
       if (badges[opt.skuId]) continue;
       if (opt.bogoEligible) {
-        badges[opt.skuId] = { label: '🎁 MUA 1 TẶNG 1', isBogo: true };
+        badges[opt.skuId] = { label: 'Mua 1 tặng 1', isBogo: true };
       } else {
-        badges[opt.skuId] = { label: `🏷️ XẢ CẬN HẠN -${opt.discountPercent}%`, isBogo: false };
+        badges[opt.skuId] = { label: `Xả cận hạn -${opt.discountPercent}%`, isBogo: false };
       }
     }
     return badges;
@@ -1181,12 +1143,12 @@ function NewInvoicePage() {
                                 <span>
                                   {isAppliedBogo ? (
                                     <>
-                                      🎁 <strong>1 Tặng 1</strong> · Tặng {appliedPromo.freeQuantity} {appliedPromo.unit} (lô {appliedPromo.lotCode} ·{' '}
+                                      <strong>Mua 1 tặng 1</strong> · Tặng {appliedPromo.freeQuantity} {appliedPromo.unit} (lô {appliedPromo.lotCode} ·{' '}
                                       <b>-{money(appliedPromo.discountAmount)}</b>)
                                     </>
                                   ) : (
                                     <>
-                                      🏷️ <strong>Xả cận hạn -{appliedPromo.discountPercent}%</strong> · Lô {appliedPromo.lotCode} còn {appliedPromo.daysRemaining}d (
+                                      <strong>Xả cận hạn -{appliedPromo.discountPercent}%</strong> · Lô {appliedPromo.lotCode} còn {appliedPromo.daysRemaining}d (
                                       <b>-{money(appliedPromo.discountAmount)}</b>)
                                     </>
                                   )}
@@ -1200,7 +1162,7 @@ function NewInvoicePage() {
                                     promoOpt?.bogoEligible &&
                                     line.quantity >= 2 && (
                                       <button type="button" onClick={() => setSkuPromoMode(line.stock.skuId, 'BOGO')}>
-                                        Đổi sang 1 Tặng 1
+                                        Đổi sang 1 tặng 1
                                       </button>
                                     )
                                   )}
@@ -1216,7 +1178,7 @@ function NewInvoicePage() {
                                 className="pos-line-bogo-upsell is-restore"
                                 onClick={() => setSkuPromoMode(line.stock.skuId, 'AUTO')}
                               >
-                                ↺ Bật lại ưu đãi lô cận hạn
+                                Bật lại ưu đãi lô cận hạn
                               </button>
                             )}
                             {canBumpForBogo && promoOpt && skuPref !== 'NONE' && (
@@ -1225,9 +1187,9 @@ function NewInvoicePage() {
                                 className="pos-line-bogo-upsell"
                                 onClick={() => handleAddBogoPair(line.stock, promoOpt)}
                               >
-                                🎁 {line.quantity === 1
-                                  ? `Khách lấy thêm 1 ${line.stock.sku.product.unit} miễn phí (Mua 1 Tặng 1)`
-                                  : `+ Thêm 1 ${line.stock.sku.product.unit} tặng miễn phí nữa`}
+                                {line.quantity === 1
+                                  ? `+ Thêm 1 ${line.stock.sku.product.unit} miễn phí (Mua 1 tặng 1)`
+                                  : `+ Thêm 1 ${line.stock.sku.product.unit} tặng miễn phí`}
                               </button>
                             )}
                           </span>
@@ -1424,55 +1386,6 @@ function NewInvoicePage() {
         </section>
       </form>
 
-      <details className="pos-stock-advice">
-        <summary>Thông tin bổ sung về tồn kho</summary>
-        {selectedShift && (
-          <section className="sale-ai-shortages">
-            <header>
-              <div>
-                <h3>Sản phẩm cần chú ý ({aiShortages.length})</h3>
-                <p>Dự báo 14 ngày · ưu tiên thiếu nhiều/rủi ro cao · tồn cập nhật mỗi phút</p>
-              </div>
-              <Link href="/du-bao-nhu-cau">Xem toàn bộ dự báo</Link>
-            </header>
-            {aiShortagesLoading ? (
-              <p className="sale-ai-shortages-empty">Đang kiểm tra tồn kho…</p>
-            ) : aiShortages.length ? (
-              <div className="sale-ai-shortage-list">
-                {aiShortages.slice(0, 8).map(item => (
-                  <div className="sale-ai-shortage" key={item.skuId}>
-                    <ProductImage src={item.imageUrl} name={item.productName} />
-                    <span>
-                      <strong>
-                        {item.productName}{' '}
-                        <i className={`sale-ai-priority ${item.severity?.toLowerCase() ?? 'low'}`}>
-                          {item.severity === 'HIGH' ? 'Ưu tiên cao' : item.severity === 'MEDIUM' ? 'Ưu tiên vừa' : 'Theo dõi'}
-                        </i>
-                      </strong>
-                      <small>
-                        {item.productCode} · Bán lịch sử {new Intl.NumberFormat('vi-VN').format(item.observedQuantity)} · dự báo{' '}
-                        {new Intl.NumberFormat('vi-VN').format(item.predictedQuantity)} {item.unit}
-                      </small>
-                      <small>
-                        Còn {new Intl.NumberFormat('vi-VN').format(item.available)} · an toàn{' '}
-                        {new Intl.NumberFormat('vi-VN').format(item.safetyStock)} · đang về{' '}
-                        {new Intl.NumberFormat('vi-VN').format(item.inTransfer + item.incomingPurchase)} · cần bù{' '}
-                        {new Intl.NumberFormat('vi-VN').format(item.shortageQuantity)}
-                      </small>
-                    </span>
-                    <button type="button" disabled={!warehouseId} onClick={() => setQuery(item.productCode)}>
-                      Tìm hàng
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="sale-ai-shortages-empty">Chưa có sản phẩm nào được dự báo thiếu trong kỳ này.</p>
-            )}
-          </section>
-        )}
-      </details>
-
       {pendingPayosId && (
         <p className="suite-panel">
           Bạn có đơn thanh toán QR cần kiểm tra.{' '}
@@ -1592,7 +1505,7 @@ function NewInvoicePage() {
                   checked={autoPrintReceipt}
                   onChange={event => setAutoPrintReceipt(event.target.checked)}
                 />
-                <span>In hóa đơn nhiệt K80 (kèm tiền thừa & mã QR đổi trả) ngay sau khi xác nhận</span>
+                <span>In hóa đơn nhiệt K80 (kèm tiền thừa và mã QR đổi trả) ngay sau khi xác nhận</span>
               </label>
               <label>
                 Ghi chú

@@ -105,7 +105,7 @@ function PayosPage() {
           <div><dt>Mã giao dịch</dt><dd>#{checkout.orderCode}</dd></div>
           <div><dt>Phương thức</dt><dd>VietQR chuyển khoản</dd></div>
           <div><dt>Tài khoản nhận</dt><dd>{checkout.accountName || '—'}</dd></div>
-          <div><dt>Trạng thái hóa đơn</dt><dd className="ok">Đã tạo hóa đơn & trừ kho</dd></div>
+          <div><dt>Trạng thái hóa đơn</dt><dd className="ok">Đã tạo hóa đơn và trừ kho</dd></div>
         </dl>
       </div>}
       {closed && checkout && <div className="pq-status-view">

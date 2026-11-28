@@ -99,7 +99,33 @@ export async function listProducts(input: z.infer<typeof listInput>, user: Curre
   return { items: items.map(product => ({ ...presentProduct(product), availableStock: product.skus.reduce((sum, sku) => sum + (stockBySku.get(sku.id) ?? 0), 0) })), pagination: { page: input.page, pageSize: input.pageSize, total, totalPages: Math.max(1, Math.ceil(total / input.pageSize)) }, summary: { total: activeCount + inactiveCount, active: activeCount, inactive: inactiveCount } };
 }
 
+let productCodeSequenceReady = false;
+
+async function ensureProductCodeSequence() {
+  if (productCodeSequenceReady) return;
+  await prisma.$executeRawUnsafe(`
+    IF NOT EXISTS (SELECT 1 FROM sys.sequences WHERE name = 'product_code_sequence' AND schema_id = SCHEMA_ID('dbo'))
+    BEGIN
+      DECLARE @start BIGINT = ISNULL((SELECT MAX(TRY_CAST([code] AS BIGINT)) FROM dbo.[products] WHERE TRY_CAST([code] AS BIGINT) IS NOT NULL), 100000) + 1;
+      DECLARE @sql NVARCHAR(400) = N'CREATE SEQUENCE dbo.product_code_sequence AS BIGINT START WITH ' + CAST(@start AS NVARCHAR(30)) + N' INCREMENT BY 1 NO CACHE;';
+      EXEC sp_executesql @sql;
+    END
+    ELSE
+    BEGIN
+      DECLARE @maxCode BIGINT = ISNULL((SELECT MAX(TRY_CAST([code] AS BIGINT)) FROM dbo.[products] WHERE TRY_CAST([code] AS BIGINT) IS NOT NULL), 100000);
+      DECLARE @curVal BIGINT = (SELECT CAST(current_value AS BIGINT) FROM sys.sequences WHERE name = 'product_code_sequence' AND schema_id = SCHEMA_ID('dbo'));
+      IF @curVal <= @maxCode
+      BEGIN
+        DECLARE @restartSql NVARCHAR(400) = N'ALTER SEQUENCE dbo.product_code_sequence RESTART WITH ' + CAST(@maxCode + 1 AS NVARCHAR(30)) + N';';
+        EXEC sp_executesql @restartSql;
+      END
+    END
+  `);
+  productCodeSequenceReady = true;
+}
+
 export async function getNextProductCode() {
+  await ensureProductCodeSequence();
   const [row] = await prisma.$queryRaw<Array<{ value: string }>>`SELECT CAST(CASE WHEN last_used_value IS NULL THEN CAST(current_value AS BIGINT) ELSE CAST(current_value AS BIGINT) + 1 END AS NVARCHAR(50)) AS [value] FROM sys.sequences WHERE name = 'product_code_sequence'`;
   return row!.value;
 }
@@ -126,6 +152,7 @@ export async function findByBarcode(value: string) {
 }
 
 export async function createProduct(user: CurrentUser, input: z.infer<typeof productInput>) {
+  await ensureProductCodeSequence();
   await requireActiveCategory(input.categoryId);
   const uploaded = input.imageDataUrl ? await uploadProductImage(input.imageDataUrl) : null;
   try {

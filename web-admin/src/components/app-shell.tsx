@@ -44,7 +44,7 @@ const NAV_CONFIG: TopNavItem[] = [
   },
   {
     id: 'inventory',
-    label: 'Hàng hóa & Tồn kho',
+    label: 'Hàng hóa và Tồn kho',
     icon: 'layers',
     columns: [
       {
@@ -52,7 +52,7 @@ const NAV_CONFIG: TopNavItem[] = [
         icon: 'box',
         links: [
           { label: 'Tất cả sản phẩm', href: '/san-pham', icon: 'box', permission: 'products.read' },
-          { label: 'Lô & Hạn sử dụng', href: '/lo-han-dung', icon: 'clock', permission: 'inventory.read' },
+          { label: 'Lô và Hạn sử dụng', href: '/lo-han-dung', icon: 'clock', permission: 'inventory.read' },
           { label: 'Lịch sử tồn kho', href: '/lich-su-ton-kho', icon: 'receipt', permission: 'inventory.read' },
         ],
       },
@@ -70,14 +70,14 @@ const NAV_CONFIG: TopNavItem[] = [
   },
   {
     id: 'warehouse-3d',
-    label: 'Kho 3D & IoT',
+    label: 'Kho 3D và IoT',
     icon: 'store',
     columns: [
       {
-        title: 'Kho thông minh & Phần cứng',
+        title: 'Kho thông minh và Phần cứng',
         icon: 'scan',
         links: [
-          { label: 'Mô hình kho 3D & QR', href: '/kho/mo-hinh-3d', icon: 'layers', permission: 'inventory.read', badge: '3D' },
+          { label: 'Mô hình kho 3D và QR', href: '/kho/mo-hinh-3d', icon: 'layers', permission: 'inventory.read', badge: '3D' },
           { label: 'Danh sách kho hàng', href: '/kho', icon: 'box', permission: 'warehouses.read' },
         ],
       },
@@ -85,11 +85,11 @@ const NAV_CONFIG: TopNavItem[] = [
   },
   {
     id: 'purchasing',
-    label: 'Mua hàng & NCC',
+    label: 'Mua hàng và NCC',
     icon: 'truck',
     columns: [
       {
-        title: 'Nhập hàng & Đối tác',
+        title: 'Nhập hàng và Đối tác',
         icon: 'bag',
         links: [
           { label: 'Nhà cung cấp', href: '/nha-cung-cap', icon: 'truck', permission: 'suppliers.read' },
@@ -103,11 +103,11 @@ const NAV_CONFIG: TopNavItem[] = [
   },
   {
     id: 'sales',
-    label: 'Bán hàng & POS',
+    label: 'Bán hàng và POS',
     icon: 'receipt',
     columns: [
       {
-        title: 'Quầy thu ngân & Đơn bán',
+        title: 'Quầy thu ngân và Đơn bán',
         icon: 'receipt',
         links: [
           { label: 'Tạo đơn tại quầy (POS)', href: '/hoa-don/tao', icon: 'add', permission: 'invoices.read', badge: 'POS' },
@@ -125,7 +125,7 @@ const NAV_CONFIG: TopNavItem[] = [
     icon: 'wallet',
     columns: [
       {
-        title: 'Dòng tiền & Công nợ',
+        title: 'Dòng tiền và Công nợ',
         icon: 'wallet',
         links: [
           { label: 'Sổ giao dịch thu chi', href: '/giao-dich', icon: 'card', permission: 'invoices.read' },
@@ -176,13 +176,13 @@ const NAV_CONFIG: TopNavItem[] = [
     alignEnd: true,
     columns: [
       {
-        title: 'Hệ thống & Phân quyền',
+        title: 'Hệ thống và Phân quyền',
         icon: 'settings',
         links: [
           { label: 'Chi nhánh cửa hàng', href: '/chi-nhanh', icon: 'store', permission: 'stores.read' },
           { label: 'Danh mục kho hàng', href: '/kho', icon: 'box', permission: 'warehouses.read' },
           { label: 'Tài khoản nhân viên', href: '/users', icon: 'users', permission: 'users.read' },
-          { label: 'Vai trò & Phân quyền', href: '/roles', icon: 'shield', permission: 'roles.read' },
+          { label: 'Vai trò và Phân quyền', href: '/roles', icon: 'shield', permission: 'roles.read' },
           { label: 'Danh sách quyền hạn', href: '/permissions', icon: 'check', permission: 'permissions.read' },
         ],
       },
@@ -403,7 +403,7 @@ export function AppShell({ children, user, onLogout, preview = false }: { childr
                   <Icon name="store" size={17} />
                   <span className="hm-loc-t">
                     <small>Trung tâm điều phối</small>
-                    <b>Kho &amp; Chuỗi Cửa Hàng</b>
+                    <b>Kho và Chuỗi Cửa Hàng</b>
                   </span>
                   <span className="hm-loc-tag"><i />LIVE</span>
                 </div>
@@ -465,11 +465,11 @@ export function AppShell({ children, user, onLogout, preview = false }: { childr
                   <span>Bán hàng POS</span>
                 </Link>
 
-                <Link href="/kho/mo-hinh-3d" className="hm-icon-btn" title="Mô hình kho 3D & RFID">
+                <Link href="/kho/mo-hinh-3d" className="hm-icon-btn" title="Mô hình kho 3D và RFID">
                   <Icon name="scan" size={18} />
                 </Link>
 
-                <Link href="/lo-han-dung" className="hm-icon-btn hm-bell-btn" title="Cảnh báo lô & hạn sử dụng">
+                <Link href="/lo-han-dung" className="hm-icon-btn hm-bell-btn" title="Cảnh báo lô và hạn sử dụng">
                   <Icon name="bell" size={18} />
                   <i className="hm-bell-dot" aria-hidden="true" />
                 </Link>
@@ -628,7 +628,7 @@ export function AppShell({ children, user, onLogout, preview = false }: { childr
         <div className="workspace">
           <main className="main-content">{children}</main>
           <footer className="wm-footer">
-            <p>© 2026 <strong>FreshMart WareHouse POS</strong> · Hệ thống quản trị kho vận, bán lẻ &amp; dự báo nhu cầu thông minh.</p>
+            <p>© 2026 <strong>FreshMart WareHouse POS</strong> · Hệ thống quản trị kho vận, bán lẻ và dự báo nhu cầu thông minh.</p>
           </footer>
         </div>
 

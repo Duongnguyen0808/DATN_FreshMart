@@ -41,10 +41,10 @@ const TIMELINE: Record<DemoFlow, TimelineStep[]> = {
     { title: 'Xác nhận nhập', detail: 'Đối chiếu rồi cập nhật tồn', states: ['GOODS_RECEIVED'] },
     { title: 'Đưa lên kệ', detail: 'Xe nâng cất hàng vào kho', states: ['MOVE_TO_STORAGE', 'STORED'] },
   ],
-  transfer: [
+    transfer: [
     { title: 'Lấy hàng từ kệ nguồn', detail: 'Xe nâng vào lối kệ lấy pallet cần chuyển', states: ['TRANSFER_PREPARING', 'FORKLIFT_PICKUP'] },
     { title: 'ESP32-CAM quét xuất', detail: 'Đưa kiện qua cổng xuất và đọc tem QR phiếu', states: ['MOVE_TO_OUTBOUND', 'IOT_CAMERA_OUT_SIMULATED', 'WAITING_DISPATCH_CONFIRM'] },
-    { title: 'Xếp lên xe & Vận chuyển', detail: 'Đưa pallet lên xe tải, rời kho nguồn sang kho đích', states: ['FORKLIFT_DELIVER_TO_TRUCK', 'TRANSFER_LOADING_TRUCK', 'DISPATCHED', 'IN_TRANSIT', 'DESTINATION_ARRIVAL'] },
+    { title: 'Xếp lên xe và vận chuyển', detail: 'Đưa pallet lên xe tải, rời kho nguồn sang kho đích', states: ['FORKLIFT_DELIVER_TO_TRUCK', 'TRANSFER_LOADING_TRUCK', 'DISPATCHED', 'IN_TRANSIT', 'DESTINATION_ARRIVAL'] },
     { title: 'ESP32-CAM quét nhận', detail: 'Dỡ hàng tại kho đích và quét QR đối chiếu', states: ['DESTINATION_PALLET_PICKUP', 'IOT_CAMERA_IN_SIMULATED', 'WAITING_RECEIVE_CONFIRM', 'RECEIVED'] },
     { title: 'Đưa lên kệ kho đích', detail: 'Xe nâng cất hàng vào kệ và đồng bộ tồn kho', states: ['MOVE_TO_STORAGE', 'STORED'] },
   ],
@@ -410,6 +410,31 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
       window.clearInterval(timer);
     };
   }, [section, flow, activeTransfer, motion, transferBusy, confirmTransferStep]);
+  const [inboundScanBusy, setInboundScanBusy] = useState(false);
+  const triggerInboundScan = useCallback(async (via: 'WEBCAM' | 'MANUAL', scannedCode?: string) => {
+    if (!prepared || !warehouseId || inboundScanBusy) return;
+    const cleanCode = (scannedCode ?? prepared.tagId).trim().toUpperCase();
+    if (via === 'WEBCAM' && cleanCode !== prepared.tagId.toUpperCase()) return;
+    setInboundScanBusy(true);
+    setError('');
+    try {
+      const res = await api<{ event: IotEvent }>('iot/inbound-parcels/scan-detect', 'POST', {
+        tagId: prepared.tagId,
+        warehouseId,
+        deviceId: prepared.deviceId,
+        via,
+      });
+      if (res?.event) {
+        setScanQueue(prev => (prev.some(e => e.id === res.event.id) ? prev : [res.event, ...prev]));
+      }
+      await refresh(warehouseId);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setInboundScanBusy(false);
+    }
+  }, [prepared, warehouseId, inboundScanBusy, refresh]);
+
   const resetDemo = () => { demoSession.current = null; setPrepared(null); setActiveTransfer(null); setTransferError(''); transferScanInFlight.current = false; setScanQueue([]); setQueue([]); setPaused(false); setMotion('IDLE'); setZone('overview'); access.stop(); };
   const chooseFlow = (next: DemoFlow) => { if (next === flow && !accessKind) return; resetDemo(); setMovingEvent(null); setAccessKind(null); setDoorInspector(false); setFlow(next); };
   const chooseAccess = (next: AccessKind) => { if (next === accessKind) return; resetDemo(); setMovingEvent(null); setAccessKind(next); setDoorInspector(false); };
@@ -858,7 +883,7 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
                         onChange={e => setUseRealTransfer(e.target.checked)}
                         style={{ width: 18, height: 18, margin: 0, flexShrink: 0, accentColor: '#0f766e' }}
                       />
-                      <span>Tạo phiếu điều chuyển thật & Quét QR qua ESP32-CAM (trừ / cộng tồn kho thực tế)</span>
+                      <span>Tạo phiếu điều chuyển thật và quét QR qua ESP32-CAM (trừ / cộng tồn kho thực tế)</span>
                     </label>
                   </>
                 )}
@@ -919,7 +944,7 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
           <Link href="/nhap-hang" className="rfid-clickable-card" onClick={dismissScan}>
             <div className="rfid-clickable-main">
               <div className="rfid-clickable-copy">
-                <small>CHỨNG TỪ & ĐƠN MUA HÀNG</small>
+                <small>CHỨNG TỪ VÀ ĐƠN MUA HÀNG</small>
                 <strong>Đơn mua: {scannedParcel?.purchaseOrderCode ?? orders.find(p => p.id === scannedParcel?.purchaseOrderId)?.code ?? '—'}</strong>
                 <span>Kho nhận: {warehouse?.name} · Thiết bị quét: {scan.deviceId}</span>
               </div>
@@ -930,16 +955,16 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
           <Link href={stockAtScan ? `/ton-kho/${stockAtScan.id}` : '/ton-kho'} className="rfid-clickable-card" onClick={dismissScan}>
             <div className="rfid-clickable-main">
               <div className="rfid-clickable-copy">
-                <small>TỒN KHO & LỊCH SỬ THẺ KHO</small>
+                <small>TỒN KHO VÀ LỊCH SỬ THẺ KHO</small>
                 <strong>Tồn thực tế: {stockAtScan ? `${stockAtScan.onHand} ${scan.mappedSku?.product.unit ?? ''}` : 'Đã cập nhật'}</strong>
                 <span>Cộng thêm +{scannedParcel?.quantity ?? 0} {scan.mappedSku?.product.unit ?? scannedParcel?.product?.unit ?? ''} vào lô hàng tại {warehouse?.name}</span>
               </div>
             </div>
-            <span className="rfid-clickable-cta">Xem tồn kho & lịch sử →</span>
+            <span className="rfid-clickable-cta">Xem tồn kho và lịch sử →</span>
           </Link>
         </div>
         <footer>
-          <button className="rfid-confirm" onClick={dismissScan}>Hoàn tất & Đóng</button>
+          <button className="rfid-confirm" onClick={dismissScan}>Hoàn tất và đóng</button>
         </footer>
       </> : <>
         <span className="rfid-live-badge">{scan.eventType === 'CAMERA_CODE_DETECTED' ? 'CAMERA · QUÉT MÃ KIỆN' : 'RFID · LIVE IOT'}</span><h2 id="rfid-dialog-title">{scan.eventType === 'CAMERA_CODE_DETECTED' ? 'Đã đọc mã kiện bằng camera' : 'Đã quét thẻ RFID'}</h2>
@@ -961,7 +986,7 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
           <div><dt>Đơn mua hàng</dt><dd>{scannedParcel?.purchaseOrderCode ?? orders.find(p => p.id === scannedParcel?.purchaseOrderId)?.code ?? scannedParcel?.purchaseOrderId ?? '—'}</dd></div>
           <div><dt>Hạn sử dụng</dt><dd>{scannedParcel?.expiresAt?.slice(0, 10) ?? (scannedParcel?.noExpiry ? 'Không hạn sử dụng' : 'Chưa xác nhận')}</dd></div>
           <div><dt>Kho nhận</dt><dd>{warehouse?.name}</dd></div>
-          <div><dt>Thời gian & Thiết bị</dt><dd>{new Date(scan.timestamp).toLocaleTimeString('vi-VN')} · {scan.deviceId}</dd></div>
+          <div><dt>Thời gian và thiết bị</dt><dd>{new Date(scan.timestamp).toLocaleTimeString('vi-VN')} · {scan.deviceId}</dd></div>
         </dl>
         {scan.warehouseId !== warehouseId && <p role="alert" className="live-error">Camera đã đọc đúng QR nhưng gửi từ {warehouses.find(w => w.id === scan.warehouseId)?.name ?? 'kho khác'}, trong khi kiện nhận tại {warehouse?.name}. Hãy dùng firmware mới và bắt đầu lại demo để camera nhận đúng kho của phiên này. Tồn kho chưa thay đổi.</p>}
         {scan.automationStatus === 'UNREGISTERED' && canReceive && (section === 'scene' ? <Link href="/kho/mo-hinh-3d/camera">Đăng ký kiện và tạo tem QR</Link> : <button onClick={() => captureTag(scan)}>Dùng UID này để đăng ký kiện</button>)}
@@ -976,7 +1001,7 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
     <header className="li-head">
       <div>
         <p className="li-eyebrow">{section === 'scene' ? 'Kho · Mô hình 3D' : 'Kho · RFID'}</p>
-        <h1>{section === 'scene' ? 'Mô hình kho 3D · Vận hành & An ninh' : 'Quản lý nhận hàng RFID'}</h1>
+        <h1>{section === 'scene' ? 'Mô hình kho 3D · Vận hành và An ninh' : 'Quản lý nhận hàng RFID'}</h1>
         <div className="li-chips">
           <span className={`li-chip ${connected ? 'ok' : 'bad'}`}><i />{connected ? 'Web đã kết nối Backend' : 'Mất kết nối realtime'}</span>
           <span className="li-chip neutral">{latest ? `Lượt quét gần nhất ${new Date(latest.receivedAt).toLocaleTimeString('vi-VN')} · ${latest.deviceId}` : 'Chưa có lượt quét tại kho này'}</span>
@@ -998,10 +1023,10 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
     {error && <p role="alert" className="live-error">{error}</p>}
     {notice && <p role="status" className="li-notice">{notice}</p>}
     {section === 'scene' && !accessKind && flow === 'inbound' && motion === 'WAITING_CONFIRMATION' && <EspStation connected={connected} latest={events.find(isEspEvent)} waiting={motion === 'WAITING_CONFIRMATION'}/>}
-    {section === 'scene' && flow === 'inbound' && motion === 'WAITING_CONFIRMATION' && prepared && !scan && createPortal(<div className="li-qr-backdrop"><section className="li-qr-modal" role="dialog" aria-modal="true" aria-labelledby="li-qr-title"><div className="li-qr-header"><span className="li-qr-badge">BƯỚC 3 · ESP32-CAM</span><h2 id="li-qr-title">Quét mã kiện hàng</h2><p>Đưa mã QR trước camera và nhìn hình bên cạnh để canh.</p></div><div className="li-qr-columns"><div className="li-qr-content"><div className="li-qr-code"><QRCodeSVG value={prepared.tagId} size={260} marginSize={4} level="M"/></div><strong>{prepared.product?.name}</strong><p>{prepared.quantity} {prepared.product?.unit} · {prepared.purchaseOrderCode}</p><code>{prepared.tagId}</code><p className="li-qr-wait"><span/> Đang chờ camera đọc mã…</p></div><CameraPreview compact/></div><div className="li-qr-actions" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16, marginTop: 18, paddingTop: 16, borderTop: '1px solid #e2e8f0' }}><button type="button" className="li-qr-cancel-btn" onClick={resetDemo} style={{ minWidth: 140, height: 42, padding: '0 20px', borderRadius: 9, border: '1px solid #dc2626', background: '#dc2626', color: '#ffffff', fontSize: 13.5, fontWeight: 600, cursor: 'pointer' }}>Hủy demo</button></div></section></div>, document.body)}
-    {section === 'scene' && flow === 'transfer' && activeTransfer && (motion === 'WAITING_DISPATCH_CONFIRM' || motion === 'WAITING_RECEIVE_CONFIRM') && createPortal(<div className="li-qr-backdrop"><section className="li-qr-modal" role="dialog" aria-modal="true" aria-labelledby="li-transfer-qr-title"><div className="li-qr-header"><span className="li-qr-badge">{motion === 'WAITING_DISPATCH_CONFIRM' ? 'XUẤT KHO · QUÉT QR ESP32-CAM' : 'NHẬN KHO ĐÍCH · QUÉT QR ESP32-CAM'}</span><h2 id="li-transfer-qr-title">{motion === 'WAITING_DISPATCH_CONFIRM' ? 'Quét QR xác nhận xuất kho thật' : 'Quét QR xác nhận nhận hàng tại kho đích'}</h2><p>Đưa mã QR phiếu {activeTransfer.code} (hoặc mã vạch SKU) trước ESP32-CAM để cập nhật tồn kho thực tế.</p></div><div className="li-qr-columns"><div className="li-qr-content"><div className="li-qr-code"><QRCodeSVG value={activeTransfer.code} size={260} marginSize={4} level="M"/></div><strong>{activeTransfer.items[0]?.sku.product.name ?? 'Lô hàng điều chuyển'}</strong><p>{activeTransfer.sourceWarehouse.name} → {activeTransfer.destinationWarehouse.name} · SL {activeTransfer.totalRequested}</p><code>{activeTransfer.code}</code><p className="li-qr-wait"><span/> {transferBusy ? 'Đang cập nhật tồn kho…' : 'Đang chờ ESP32-CAM đọc mã phiếu…'}</p>{transferError && <p role="alert" className="live-error">{transferError}</p>}</div><CameraPreview compact onFrameBytes={bytes => { transferFrameRef.current = { bytes, at: Date.now() }; }}/></div><div className="li-qr-actions" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16, marginTop: 18, paddingTop: 16, borderTop: '1px solid #e2e8f0' }}><button type="button" className="li-qr-cancel-btn" onClick={resetDemo} disabled={transferBusy} style={{ minWidth: 130, height: 42, padding: '0 22px', borderRadius: 9, border: '1px solid #dc2626', background: '#dc2626', color: '#ffffff', fontSize: 13.5, fontWeight: 600, cursor: 'pointer', boxShadow: '0 2px 6px rgba(220, 38, 38, 0.22)' }}>Hủy</button><button type="button" className="li-qr-confirm-btn" disabled={transferBusy} onClick={() => void confirmTransferStep('manual')} style={{ minWidth: 220, height: 42, padding: '0 24px', borderRadius: 9, border: '1px solid #0f766e', background: '#0f766e', color: '#ffffff', fontSize: 13.5, fontWeight: 600, cursor: 'pointer', boxShadow: '0 2px 6px rgba(15, 118, 110, 0.22)' }}>{transferBusy ? 'Đang xác nhận…' : motion === 'WAITING_DISPATCH_CONFIRM' ? 'Xác nhận xuất kho thủ công' : 'Xác nhận nhận hàng thủ công'}</button></div></section></div>, document.body)}
+    {section === 'scene' && flow === 'inbound' && motion === 'WAITING_CONFIRMATION' && prepared && !scan && createPortal(<div className="li-qr-backdrop"><section className="li-qr-modal" role="dialog" aria-modal="true" aria-labelledby="li-qr-title"><div className="li-qr-header"><span className="li-qr-badge">BƯỚC 3 · CAMERA QUÉT MÃ</span><h2 id="li-qr-title">Quét mã kiện hàng</h2><p>Đưa mã QR trước camera (ESP32-CAM hoặc Camera máy / ĐT) hoặc bấm xác nhận để tiếp tục.</p></div><div className="li-qr-columns"><div className="li-qr-content"><div className="li-qr-code"><QRCodeSVG value={prepared.tagId} size={250} marginSize={4} level="M"/></div><strong>{prepared.product?.name}</strong><p>{prepared.quantity} {prepared.product?.unit} · {prepared.purchaseOrderCode}</p><code>{prepared.tagId}</code><p className="li-qr-wait"><span/> {inboundScanBusy ? 'Đang xử lý mã kiện…' : 'Đang chờ camera đọc mã…'}</p></div><CameraPreview compact onCodeDetected={code => void triggerInboundScan('WEBCAM', code)} /></div><div className="li-qr-actions" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16, marginTop: 18, paddingTop: 16, borderTop: '1px solid #e2e8f0', flexWrap: 'wrap' }}><button type="button" className="li-qr-cancel-btn" disabled={inboundScanBusy} onClick={resetDemo} style={{ minWidth: 130, height: 42, padding: '0 20px', borderRadius: 9, border: '1px solid #dc2626', background: '#dc2626', color: '#ffffff', fontSize: 13.5, fontWeight: 600, cursor: 'pointer' }}>Hủy demo</button><button type="button" className="li-qr-confirm-btn" disabled={inboundScanBusy} onClick={() => void triggerInboundScan('MANUAL')} style={{ minWidth: 210, height: 42, padding: '0 22px', borderRadius: 9, border: '1px solid #0f766e', background: '#0f766e', color: '#ffffff', fontSize: 13.5, fontWeight: 600, cursor: 'pointer', boxShadow: '0 2px 6px rgba(15, 118, 110, 0.22)' }}>{inboundScanBusy ? 'Đang nhận diện…' : 'Xác nhận quét mã kiện'}</button></div></section></div>, document.body)}
+    {section === 'scene' && flow === 'transfer' && activeTransfer && (motion === 'WAITING_DISPATCH_CONFIRM' || motion === 'WAITING_RECEIVE_CONFIRM') && createPortal(<div className="li-qr-backdrop"><section className="li-qr-modal" role="dialog" aria-modal="true" aria-labelledby="li-transfer-qr-title"><div className="li-qr-header"><span className="li-qr-badge">{motion === 'WAITING_DISPATCH_CONFIRM' ? 'XUẤT KHO · QUÉT QR CAMERA' : 'NHẬN KHO ĐÍCH · QUÉT QR CAMERA'}</span><h2 id="li-transfer-qr-title">{motion === 'WAITING_DISPATCH_CONFIRM' ? 'Quét QR xác nhận xuất kho thật' : 'Quét QR xác nhận nhận hàng tại kho đích'}</h2><p>Đưa mã QR phiếu {activeTransfer.code} trước ESP32-CAM hoặc Camera máy để cập nhật tồn kho thực tế.</p></div><div className="li-qr-columns"><div className="li-qr-content"><div className="li-qr-code"><QRCodeSVG value={activeTransfer.code} size={250} marginSize={4} level="M"/></div><strong>{activeTransfer.items[0]?.sku.product.name ?? 'Lô hàng điều chuyển'}</strong><p>{activeTransfer.sourceWarehouse.name} → {activeTransfer.destinationWarehouse.name} · SL {activeTransfer.totalRequested}</p><code>{activeTransfer.code}</code><p className="li-qr-wait"><span/> {transferBusy ? 'Đang cập nhật tồn kho…' : 'Đang chờ camera đọc mã phiếu…'}</p>{transferError && <p role="alert" className="live-error">{transferError}</p>}</div><CameraPreview compact onFrameBytes={bytes => { transferFrameRef.current = { bytes, at: Date.now() }; }} onCodeDetected={code => { if (code.trim().toUpperCase() === activeTransfer.code.toUpperCase()) void confirmTransferStep('camera'); }} /></div><div className="li-qr-actions" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16, marginTop: 18, paddingTop: 16, borderTop: '1px solid #e2e8f0', flexWrap: 'wrap' }}><button type="button" className="li-qr-cancel-btn" onClick={resetDemo} disabled={transferBusy} style={{ minWidth: 130, height: 42, padding: '0 22px', borderRadius: 9, border: '1px solid #dc2626', background: '#dc2626', color: '#ffffff', fontSize: 13.5, fontWeight: 600, cursor: 'pointer', boxShadow: '0 2px 6px rgba(220, 38, 38, 0.22)' }}>Hủy</button><button type="button" className="li-qr-confirm-btn" disabled={transferBusy} onClick={() => void confirmTransferStep('manual')} style={{ minWidth: 220, height: 42, padding: '0 24px', borderRadius: 9, border: '1px solid #0f766e', background: '#0f766e', color: '#ffffff', fontSize: 13.5, fontWeight: 600, cursor: 'pointer', boxShadow: '0 2px 6px rgba(15, 118, 110, 0.22)' }}>{transferBusy ? 'Đang xác nhận…' : motion === 'WAITING_DISPATCH_CONFIRM' ? 'Xác nhận xuất kho thủ công' : 'Xác nhận nhận hàng thủ công'}</button></div></section></div>, document.body)}
     {section === 'scene' && <><section className="li-card li-flow">
-      <div className="li-flow-select"><label>Luồng demo<select aria-label="Luồng demo" value={accessKind ? 'access' : flow} disabled={running} onChange={e => { const value = e.target.value; if (value === 'inbound' || value === 'transfer') chooseFlow(value); else chooseAccess('authorized'); }}><option value="inbound">Nhập hàng từ nhà cung cấp</option><option value="transfer">Chuyển hàng giữa kho</option><option value="access">Truy cập cửa kho</option></select></label>{accessKind && <label>Tình huống<select aria-label="Tình huống" value={accessKind} disabled={running} onChange={e => chooseAccess(e.target.value as AccessKind)}><option value="authorized">Bình thường (Quẹt thẻ RFID)</option><option value="unauthorized">Mở cửa trái phép</option><option value="open-too-long">Cửa mở quá lâu</option></select></label>}<small style={{ color: '#1e293b', fontWeight: 500 }}>{accessKind ? 'Quẹt thẻ RFID RC522 thật hoặc bấm Chạy demo để thực thi trọn vẹn 6 bước kiểm soát cửa kho.' : flow === 'inbound' ? 'ESP32-CAM quét QR kiện hàng; xác nhận mới cập nhật tồn kho.' : 'Gợi ý điều chuyển cận hạn + Quét QR ESP32-CAM cập nhật phiếu chuyển thật.'}</small>{accessKind && <span className={`li-access-badge ${access.device?.online ? 'real' : ''}`}>{access.device?.online ? '● MẠCH RC522 ONLINE' : '◇ MÔ PHỎNG'}</span>}</div>
+      <div className="li-flow-select"><label>Luồng demo<select aria-label="Luồng demo" value={accessKind ? 'access' : flow} disabled={running} onChange={e => { const value = e.target.value; if (value === 'inbound' || value === 'transfer') chooseFlow(value); else chooseAccess('authorized'); }}><option value="inbound">Nhập hàng từ nhà cung cấp</option><option value="transfer">Chuyển hàng giữa kho</option><option value="access">Truy cập cửa kho</option></select></label>{accessKind && <label>Tình huống<select aria-label="Tình huống" value="authorized" disabled><option value="authorized">Bình thường (Quẹt thẻ RFID)</option></select></label>}<small style={{ color: '#1e293b', fontWeight: 500 }}>{accessKind ? 'Quẹt thẻ RFID RC522 thật hoặc bấm Chạy demo để thực thi trọn vẹn 6 bước kiểm soát cửa kho.' : flow === 'inbound' ? 'Camera quét QR kiện hàng; xác nhận mới cập nhật tồn kho.' : 'Gợi ý điều chuyển cận hạn và quét QR cập nhật phiếu chuyển thật.'}</small>{accessKind && <span className={`li-access-badge ${access.device?.online ? 'real' : ''}`}>{access.device?.online ? '● MẠCH RC522 ONLINE' : '◇ MÔ PHỎNG'}</span>}</div>
     </section>
     <section className={`li-card li-scene-card${running ? ' is-running' : ''}`}>
         <div className="li-timeline" aria-label={`Tiến trình ${accessKind ? ACCESS_NAMES[accessKind] : flow === 'inbound' ? 'nhập hàng' : 'điều chuyển'}, ${timeline.length} bước`}>
@@ -1065,9 +1090,7 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
           <div className="live-demo-controls">
             {!accessKind && motion === 'WAITING_DISPATCH_CONFIRM' && <button disabled={transferBusy} onClick={() => { if (activeTransfer) void confirmTransferStep('manual'); else setMotion('DISPATCHED'); }}>{transferBusy ? 'Đang xử lý…' : 'Xác nhận xuất kho'}</button>}
             {!accessKind && motion === 'WAITING_RECEIVE_CONFIRM' && <button disabled={transferBusy} onClick={() => { if (activeTransfer) void confirmTransferStep('manual'); else setMotion('RECEIVED'); }}>{transferBusy ? 'Đang xử lý…' : 'Xác nhận nhận hàng'}</button>}
-            {accessKind && access.phase === 'WAITING_REAL' && <button disabled={access.busy} onClick={() => void access.start(accessKind, undefined, true)}>⚡ Chạy mô phỏng ngay</button>}
-            {accessKind && access.phase === 'ALERT' && access.activeAlerts[0] && <button disabled={access.busy} onClick={() => void access.resolve(access.activeAlerts[0]!.id)}>✓ Đã xử lý cảnh báo</button>}
-            {accessKind && (access.phase === 'WAITING_ALERT' || (access.phase === 'ALERT' && access.door?.state === 'OPEN')) && <button className="li-ghost" disabled={access.busy} onClick={() => void access.close()}>Đóng cửa kết thúc</button>}
+            {accessKind && access.phase === 'WAITING_REAL' && <button disabled={access.busy} onClick={() => void access.start(accessKind, undefined, true)}>Chạy mô phỏng ngay</button>}
             {!running && <button disabled={!warehouseId || (accessKind ? !access.canSimulate : flow === 'inbound' && (!canReceive || queue.length > 0))} onClick={startDemo}>▶ {(accessKind ? access.phase : motion) === 'COMPLETE' ? 'Chạy lại' : 'Chạy demo'}</button>}
             {running && (accessKind ? <button className="li-ghost" onClick={resetDemo}>■ Dừng demo</button> : <><button className="li-ghost" onClick={() => setPaused(v => !v)}>{paused ? 'Tiếp tục' : 'Tạm dừng'}</button><button className="li-ghost" onClick={resetDemo}>Đặt lại</button></>)}
             <div className="li-speed-pills" aria-label="Tốc độ demo">

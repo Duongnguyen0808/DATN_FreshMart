@@ -322,7 +322,7 @@ function ShiftManagementPage() {
             <thead>
               <tr>
                 <th>Mã ca</th>
-                <th>Quầy POS & Tên ca</th>
+                <th>Quầy POS và Tên ca</th>
                 <th>Chi nhánh</th>
                 <th>Thu ngân</th>
                 <th className="numeric">Đầu ca / Tiền mặt</th>
@@ -501,7 +501,7 @@ function ShiftManagementPage() {
             if (event.target === event.currentTarget && !busy) setClosingShift(null);
           }}
         >
-          <form className="ui-modal-card" onSubmit={handleCloseShift}>
+          <form className="ui-modal-card shift-close-modal" onSubmit={handleCloseShift}>
             <header>
               <div>
                 <h2>Chốt ca {closingShift.code}</h2>
@@ -513,32 +513,28 @@ function ShiftManagementPage() {
                 ×
               </button>
             </header>
-            <dl className="record-summary">
-              <div>
-                <dt>Tiền đầu ca</dt>
-                <dd>{money(closingShift.openingCash)}</dd>
+            <div className="shift-close-kpis">
+              <div className="shift-close-kpi">
+                <span>Tiền đầu ca</span>
+                <strong>{money(closingShift.openingCash)}</strong>
               </div>
-              <div>
-                <dt>Doanh thu tiền mặt</dt>
-                <dd>{money(closingShift.cashRevenue)}</dd>
+              <div className="shift-close-kpi">
+                <span>Doanh thu tiền mặt</span>
+                <strong>{money(closingShift.cashRevenue)}</strong>
               </div>
-              <div>
-                <dt>Tiền kỳ vọng trong két</dt>
-                <dd>
-                  <strong>{money(expectedClosing)}</strong>
-                </dd>
+              <div className="shift-close-kpi is-highlight">
+                <span>Tiền kỳ vọng trong két</span>
+                <strong>{money(expectedClosing)}</strong>
               </div>
-              <div>
-                <dt>Chênh lệch</dt>
-                <dd className={closeDiscrepancy === 0 ? 'positive' : 'negative'}>
-                  <strong>
-                    {closeDiscrepancy > 0 ? '+' : ''}
-                    {money(closeDiscrepancy)}
-                  </strong>
-                </dd>
+              <div className={`shift-close-kpi ${closeDiscrepancy === 0 ? 'is-ok' : 'is-diff'}`}>
+                <span>Chênh lệch</span>
+                <strong>
+                  {closeDiscrepancy > 0 ? '+' : ''}
+                  {money(closeDiscrepancy)}
+                </strong>
               </div>
-            </dl>
-            <div className="form-grid record-form-grid">
+            </div>
+            <div className="form-grid record-form-grid shift-close-form-grid">
               <label>
                 Chi tiền mặt trong ca
                 <CurrencyInput min={0} value={cashExpensesInput} onChange={setCashExpensesInput} />
@@ -547,17 +543,18 @@ function ShiftManagementPage() {
                 Tiền thực kiểm cuối ca
                 <CurrencyInput min={0} value={closingCashInput} onChange={setClosingCashInput} required />
               </label>
-              <fieldset className="full">
-                <legend>Kiểm đếm mệnh giá (tự cộng vào thực kiểm nếu nhập)</legend>
-                <div className="form-grid">
+              <fieldset className="full shift-denom-fieldset">
+                <legend>Kiểm đếm mệnh giá tiền mặt (nằm ngang · tự cộng vào thực kiểm nếu nhập)</legend>
+                <div className="shift-denom-horizontal-grid">
                   {DENOMINATIONS.map(denom => (
-                    <label key={denom}>
-                      {new Intl.NumberFormat('vi-VN').format(denom)} đ
+                    <label key={denom} className="shift-denom-cell">
+                      <span>{new Intl.NumberFormat('vi-VN').format(denom)} đ</span>
                       <input
                         type="number"
                         min={0}
                         max={100000}
                         step={1}
+                        placeholder="0"
                         value={denomCounts[denom] ?? ''}
                         onChange={event => {
                           const next = { ...denomCounts, [denom]: Math.max(0, Number(event.target.value) || 0) };

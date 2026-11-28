@@ -14,8 +14,22 @@ import { StatusBadge } from '../../components/ui/status-badge';
 import { TabBar } from '../../components/ui/tab-bar';
 import { useToast } from '../../components/ui/toast-provider';
 import { errorMessage } from '../../lib/auth-api';
+import ExcelJS from 'exceljs';
 import * as productsApi from '../../lib/products-api';
 import { downloadProductsExcelWithImages } from '../../lib/excel-export';
+
+type ExcelImportRow = {
+  rowNumber: number;
+  name: string;
+  barcode: string;
+  categoryName: string;
+  categoryId: string;
+  unit: string;
+  costPrice: number;
+  sellingPrice: number;
+  status: 'READY' | 'IMPORTED' | 'ERROR';
+  message: string;
+};
 
 const money = (value: number) => new Intl.NumberFormat('vi-VN').format(value) + ' đ';
 type Modal = 'create' | 'edit' | null;
@@ -74,8 +88,8 @@ function ProductDetails({ product, forecastAlert, loading, canManage, onEdit, on
         <div className="detail-metric-box"><small>Giá vốn nhập</small><strong>{money(costPrice)}</strong><span>Lãi gộp: {money(profit)} / {product.unit}</span></div>
         <div className="detail-metric-box"><small>Biên lợi nhuận</small><strong>{margin.toFixed(1)}%</strong><span>{margin >= 15 ? 'Hiệu quả sinh lời tốt' : 'Biên lợi nhuận tiêu chuẩn'}</span></div>
         <div className="detail-metric-box"><small>Tồn kho khả dụng</small><strong>{stock} {product.unit}</strong><span>{stock > 0 ? 'Sẵn sàng xuất bán' : 'Cần lập đơn nhập bổ sung'}</span></div>
-        <div className="detail-metric-box"><small>Mã sản phẩm & Barcode</small><strong>{product.code}</strong><span>Barcode: {sku?.barcode || 'Chưa gán'}</span></div>
-        <div className="detail-metric-box"><small>Danh mục & Quy cách</small><strong>{product.category.name}</strong><span>{conversionText}</span></div>
+        <div className="detail-metric-box"><small>Mã sản phẩm và Barcode</small><strong>{product.code}</strong><span>Barcode: {sku?.barcode || 'Chưa gán'}</span></div>
+        <div className="detail-metric-box"><small>Danh mục và quy cách</small><strong>{product.category.name}</strong><span>{conversionText}</span></div>
       </div>
       <div className="product-forecast-strip">
         <div>
@@ -94,7 +108,7 @@ function ProductDetails({ product, forecastAlert, loading, canManage, onEdit, on
       </div>
     </>}
     <footer>
-      <Link className="primary-button" href={`/san-pham/${product.id}`}>Xem chi tiết & quy cách</Link>
+      <Link className="primary-button" href={`/san-pham/${product.id}`}>Xem chi tiết và quy cách</Link>
       <Link className="outline-button" href={`/ton-kho?q=${encodeURIComponent(product.code)}`}>Xem tồn kho</Link>
       {canManage && <button className="outline-button product-edit-btn" type="button" onClick={onEdit}>Chỉnh sửa</button>}
       <button className="outline-button" type="button" onClick={onClose}>Đóng</button>
@@ -148,6 +162,10 @@ export default function Products() {
   const [viewLoading, setViewLoading] = useState(false);
   const [detailTab, setDetailTab] = useState<DetailTab>('info');
   const [exportOpen, setExportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importRows, setImportRows] = useState<ExcelImportRow[]>([]);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [checkingFields, setCheckingFields] = useState<Record<string, boolean>>({});
   const [categoryModal, setCategoryModal] = useState(false);
@@ -244,6 +262,177 @@ export default function Products() {
     });
     setExportOpen(false);
   };
+
+  const downloadImportTemplate = async () => {
+    const activeCats = categories.filter(c => c.active);
+    const firstCat = activeCats[0]?.name ?? 'Đồ uống';
+    const secondCat = activeCats[1]?.name ?? firstCat;
+    const seedSuffix = String(Date.now()).slice(-5);
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'FreshMart';
+    const sheet = workbook.addWorksheet('San pham');
+    sheet.columns = [
+      { header: 'Tên sản phẩm *', key: 'name', width: 34 },
+      { header: 'Barcode (8-14 số) *', key: 'barcode', width: 22 },
+      { header: 'Danh mục *', key: 'category', width: 24 },
+      { header: 'Đơn vị tính *', key: 'unit', width: 16 },
+      { header: 'Giá vốn (VND) *', key: 'costPrice', width: 18 },
+      { header: 'Giá bán (VND) *', key: 'sellingPrice', width: 18 },
+    ];
+    sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0D9488' } };
+    sheet.addRow({
+      name: 'Trà Ô Long Không Đường 450ml',
+      barcode: `8938509${seedSuffix}1`,
+      category: firstCat,
+      unit: 'Chai',
+      costPrice: 8500,
+      sellingPrice: 12000,
+    });
+    sheet.addRow({
+      name: 'Bánh Gạo Giòn Vị Rong Biển 150g',
+      barcode: `8938509${seedSuffix}2`,
+      category: secondCat,
+      unit: 'Gói',
+      costPrice: 16000,
+      sellingPrice: 23000,
+    });
+
+    const guide = workbook.addWorksheet('Huong dan va Danh muc');
+    guide.columns = [
+      { header: 'Danh mục hợp lệ trong hệ thống', key: 'cat', width: 32 },
+      { header: 'Đơn vị tính gợi ý', key: 'unit', width: 20 },
+      { header: 'Lưu ý khi nhập file', key: 'note', width: 58 },
+    ];
+    guide.getRow(1).font = { bold: true };
+    const maxLen = Math.max(activeCats.length, UNIT_OPTIONS.length, 3);
+    const notes = [
+      'Mã sản phẩm và mã SKU được hệ thống tự động cấp tăng dần (100045, 100046...).',
+      'Barcode gồm 8 đến 14 chữ số và không trùng với sản phẩm đã có.',
+      'Tên danh mục cần khớp với cột "Danh mục hợp lệ trong hệ thống" bên trái.',
+    ];
+    for (let i = 0; i < maxLen; i += 1) {
+      guide.addRow({
+        cat: activeCats[i]?.name ?? '',
+        unit: UNIT_OPTIONS[i] ?? '',
+        note: notes[i] ?? '',
+      });
+    }
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mau-nhap-san-pham-freshmart.xlsx';
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const parseImportExcel = async (file: File) => {
+    setImportBusy(true);
+    setImportError('');
+    try {
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(await file.arrayBuffer());
+      const sheet = workbook.worksheets[0];
+      if (!sheet) throw new Error('File Excel không có sheet dữ liệu.');
+
+      const activeCats = categories.filter(c => c.active);
+      const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').trim().toLowerCase();
+      const parsed: ExcelImportRow[] = [];
+      const seenBarcodes = new Set<string>();
+
+      sheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1) return;
+        const cellText = (col: number) => {
+          const v = row.getCell(col).value;
+          if (v === null || v === undefined) return '';
+          if (typeof v === 'object' && 'text' in v) return String(v.text).trim();
+          if (typeof v === 'object' && 'result' in v) return String(v.result ?? '').trim();
+          return String(v).trim();
+        };
+        const name = cellText(1);
+        const barcode = cellText(2).replace(/\s+/g, '');
+        const categoryName = cellText(3);
+        const unit = cellText(4) || 'Cái';
+        const costPrice = Number(cellText(5).replace(/[^\d.-]/g, '')) || 0;
+        const sellingPrice = Number(cellText(6).replace(/[^\d.-]/g, '')) || 0;
+        if (!name && !barcode && !categoryName) return;
+
+        const matchedCat =
+          activeCats.find(c => normalize(c.name) === normalize(categoryName) || normalize(c.code) === normalize(categoryName)) ??
+          null;
+
+        let err = '';
+        if (!name) err = 'Thiếu tên sản phẩm.';
+        else if (!/^[0-9]{8,14}$/.test(barcode)) err = 'Barcode phải gồm 8–14 chữ số.';
+        else if (seenBarcodes.has(barcode)) err = 'Trùng barcode ngay trong file Excel.';
+        else if (!matchedCat) err = `Danh mục "${categoryName || 'trống'}" chưa khớp danh mục đang hoạt động.`;
+        else if (sellingPrice <= 0) err = 'Giá bán phải lớn hơn 0.';
+        else if (costPrice < 0) err = 'Giá vốn không hợp lệ.';
+
+        if (barcode) seenBarcodes.add(barcode);
+        parsed.push({
+          rowNumber,
+          name,
+          barcode,
+          categoryName: matchedCat?.name ?? categoryName,
+          categoryId: matchedCat?.id ?? '',
+          unit,
+          costPrice,
+          sellingPrice,
+          status: err ? 'ERROR' : 'READY',
+          message: err || 'Hợp lệ · sẵn sàng nhập',
+        });
+      });
+
+      if (!parsed.length) throw new Error('Không tìm thấy dòng sản phẩm nào trong file Excel.');
+      setImportRows(parsed);
+    } catch (reason) {
+      setImportError(errorMessage(reason));
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const submitImportRows = async () => {
+    const readyRows = importRows.filter(r => r.status === 'READY');
+    if (!readyRows.length) return;
+    setImportBusy(true);
+    setImportError('');
+    let createdCount = 0;
+    const nextRows = [...importRows];
+    for (let i = 0; i < nextRows.length; i += 1) {
+      const row = nextRows[i]!;
+      if (row.status !== 'READY') continue;
+      try {
+        const created = await productsApi.createProduct({
+          name: row.name,
+          unit: row.unit,
+          baseUnit: null,
+          unitsPerUnit: 1,
+          categoryId: row.categoryId,
+          sku: {
+            barcode: row.barcode,
+            costPrice: row.costPrice,
+            sellingPrice: row.sellingPrice,
+          },
+        });
+        nextRows[i] = { ...row, status: 'IMPORTED', message: `Đã tạo · Mã SP ${created.code}` };
+        createdCount += 1;
+      } catch (reason) {
+        nextRows[i] = { ...row, status: 'ERROR', message: errorMessage(reason) };
+      }
+      setImportRows([...nextRows]);
+    }
+    setImportBusy(false);
+    if (createdCount > 0) {
+      notify(`Đã tải lên thành công ${createdCount} sản phẩm từ Excel.`);
+      await load();
+    }
+  };
   const save = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setSaving(true); setError('');
     try {
@@ -317,7 +506,7 @@ export default function Products() {
   return <div className="suite-page products-page">
     <header className="suite-heading">
       <div><div className="breadcrumb">Hàng hóa <span>›</span> Sản phẩm</div><h1>Danh sách hàng hóa</h1><p>Danh mục, hình ảnh và giá bán của cửa hàng.</p></div>
-      {(canManage || canManageCategories) && <div className="product-heading-actions"><button className="outline-button" onClick={() => setExportOpen(true)}>Xuất file</button>{canManageCategories && <button className="outline-button" onClick={() => { setError(''); setEditingCategory(null); setCategoryModal(true); }}>Quản lý danh mục</button>}{canManage && <button className="primary-button" onClick={() => open('create')}>＋ Tạo mới</button>}</div>}
+      {(canManage || canManageCategories) && <div className="product-heading-actions">{canManage && <button className="outline-button" onClick={() => { setImportError(''); setImportRows([]); setImportOpen(true); }}>Nhập Excel</button>}<button className="outline-button" onClick={() => setExportOpen(true)}>Xuất file</button>{canManageCategories && <button className="outline-button" onClick={() => { setError(''); setEditingCategory(null); setCategoryModal(true); }}>Quản lý danh mục</button>}{canManage && <button className="primary-button" onClick={() => open('create')}>＋ Tạo mới</button>}</div>}
     </header>
     <ForecastShortageBanner {...forecastAlerts} filtered={forecastOnly} onFilter={() => { setPage(1); setForecastOnly(value => !value); }}/>
     <section className="suite-panel panel">
@@ -375,13 +564,13 @@ export default function Products() {
       <TabBar className="products-category-tabs" value={categoryId || 'all'} onChange={value => setCategoryId(value === 'all' ? '' : value)} label="Lọc sản phẩm theo danh mục" items={[{ value: 'all', label: <><Icon name="grid" size={16}/>Tất cả sản phẩm</>, style: categoryTheme().style, className: 'category-filter' }, ...categories.filter(item => item.active).map(item => ({ value: item.id, label: <><Icon name={categoryTheme(item).icon} size={16}/>{item.name}</>, style: categoryTheme(item).style, className: 'category-filter' }))]}/>
       {(query.trim() || categoryId || status !== 'all' || stockStatus !== 'all' || forecastOnly) && <div className="product-active-filters" style={{ padding: '8px 18px', borderBottom: '1px solid #e2ece9' }} aria-label="Điều kiện lọc đang áp dụng"><span>Đang lọc:</span>{query.trim() && <button type="button" onClick={() => setQuery('')} aria-label="Bỏ lọc từ khóa">Từ khóa: {query.trim()} <span aria-hidden="true">×</span></button>}{categoryId && <button type="button" onClick={() => setCategoryId('')} aria-label="Bỏ lọc nhóm hàng">{categories.find(item => item.id === categoryId)?.name ?? 'Nhóm hàng'} <span aria-hidden="true">×</span></button>}{stockStatus !== 'all' && <button type="button" onClick={() => setStockStatus('all')} aria-label="Bỏ lọc tồn kho">{stockStatus === 'IN_STOCK' ? 'Còn hàng' : 'Hết hàng'} <span aria-hidden="true">×</span></button>}{status !== 'all' && <button type="button" onClick={() => setStatus('all')} aria-label="Bỏ lọc trạng thái kinh doanh">{status === 'true' ? 'Đang kinh doanh' : 'Ngừng kinh doanh'} <span aria-hidden="true">×</span></button>}{forecastOnly && <button type="button" onClick={() => setForecastOnly(false)} aria-label="Bỏ lọc hàng cần nhập bổ sung">Cần nhập bổ sung <span aria-hidden="true">×</span></button>}</div>}
       {error && !modal && <div className="ui-error" role="alert">{error} <button onClick={load}>Thử lại</button></div>}
-      <div className="catalog-viewbar"><span>{result.pagination.total} sản phẩm · {categories.filter(item => item.active).length} danh mục đang dùng · Bấm vào dòng sản phẩm để xem chi tiết & dự báo tồn kho</span><div role="group" aria-label="Cách xem hàng hóa"><button type="button" aria-pressed={display === 'table'} onClick={() => setDisplay('table')}><Icon name="menu" size={16}/>Danh sách</button><button type="button" aria-pressed={display === 'gallery'} onClick={() => setDisplay('gallery')}><Icon name="grid" size={16}/>Hình ảnh</button></div></div>
+      <div className="catalog-viewbar"><span>{result.pagination.total} sản phẩm · {categories.filter(item => item.active).length} danh mục đang dùng · Bấm vào dòng sản phẩm để xem chi tiết và dự báo tồn kho</span><div role="group" aria-label="Cách xem hàng hóa"><button type="button" aria-pressed={display === 'table'} onClick={() => setDisplay('table')}><Icon name="menu" size={16}/>Danh sách</button><button type="button" aria-pressed={display === 'gallery'} onClick={() => setDisplay('gallery')}><Icon name="grid" size={16}/>Hình ảnh</button></div></div>
       {display === 'gallery' && (loading ? <TableState loading message="Đang tải sản phẩm…"/> : result.items.length ? <><ProductGallery items={result.items} onOpen={showProduct}/>{viewing && <section className="gallery-detail"><ProductDetails product={viewing} forecastAlert={forecastAlerts.items.find(item => item.productId === viewing.id)} loading={viewLoading} canManage={canManage} onEdit={() => open('edit',viewing)} onClose={() => setViewing(null)}/></section>}</> : <TableState message="Không có sản phẩm phù hợp."/>)}
       <div className="table-scroll" hidden={display !== 'table'} suppressHydrationWarning><table><thead><tr><th>Mã SP</th><th>Barcode</th><th>Tên sản phẩm</th><th>Danh mục</th><th>ĐVT</th><th className="numeric">Tồn kho</th><th className="numeric">Giá vốn</th><th className="numeric">Giá bán</th><th className="numeric">Biên LN</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>
         {loading && result.items.length === 0 ? <tr><td colSpan={11}><TableState message="Đang tải dữ liệu sản phẩm…" loading/></td></tr> : result.items.length === 0 ? <tr><td colSpan={11}><TableState message="Không có sản phẩm phù hợp."/></td></tr> : result.items.map(product => {
           const sku = product.skus[0];
           const margin = sku?.sellingPrice ? (sku.sellingPrice - sku.costPrice) / sku.sellingPrice * 100 : 0;
-          return <Fragment key={product.id}><tr className={`product-row-clickable ${viewing?.id===product.id?'product-row-selected':''}`} role="button" tabIndex={0} onClick={() => showProduct(product)} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); showProduct(product); } }} title="Bấm để xem chi tiết sản phẩm & dự báo tồn kho">
+          return <Fragment key={product.id}><tr className={`product-row-clickable ${viewing?.id===product.id?'product-row-selected':''}`} role="button" tabIndex={0} onClick={() => showProduct(product)} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); showProduct(product); } }} title="Bấm để xem chi tiết sản phẩm và dự báo tồn kho">
             <td><code>{product.code}</code></td><td>{sku?.barcode ?? '—'}</td>
             <td><div className="product-name-cell"><div className="product-thumb">{product.imageUrl ? <img src={product.imageUrl} alt=""/> : <span>{product.name.charAt(0)}</span>}</div><div className="product-name-copy"><strong>{product.name}</strong>{forecastAlerts.items.filter(item => item.productId === product.id).slice(0, 1).map(item => <ForecastAlertBadge key={`${item.storeId}-${item.skuId}`} item={item}/>)}</div></div></td>
             <td><CategoryBadge category={product.category}/></td><td><strong>{product.unit}</strong>{product.baseUnit && product.unitsPerUnit > 1 && <small>1 {product.unit} = {product.unitsPerUnit} {product.baseUnit}</small>}</td><td className="numeric"><strong>{product.availableStock ?? 0}</strong><small>{(product.availableStock ?? 0) > 0 ? 'Còn hàng' : 'Hết hàng'}</small></td>
@@ -408,6 +597,134 @@ export default function Products() {
       </div>
       <footer><button type="button" className="outline-button" onClick={() => setModal(null)}>Đóng</button><button className="primary-button" disabled={saving}>{saving ? 'Đang tối ưu ảnh và lưu…' : 'Lưu sản phẩm'}</button></footer>
     </form></div>}
+    {importOpen && (
+      <div
+        className="ui-modal"
+        onMouseDown={event => {
+          if (event.target === event.currentTarget && !importBusy) setImportOpen(false);
+        }}
+      >
+        <section className="ui-modal-card product-import-modal" style={{ width: 'min(920px, calc(100vw - 32px))' }}>
+          <header>
+            <div>
+              <h2>Tải sản phẩm lên bằng Excel (.xlsx)</h2>
+              <p>Tải form Excel mẫu để điền nhanh danh sách hàng hóa, sau đó chọn file để nhập hàng loạt vào hệ thống.</p>
+            </div>
+            <button type="button" aria-label="Đóng" disabled={importBusy} onClick={() => setImportOpen(false)}>
+              ×
+            </button>
+          </header>
+          {importError && (
+            <div className="ui-error" role="alert">
+              {importError}
+            </div>
+          )}
+          <div style={{ padding: '18px 24px', display: 'grid', gap: 16 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+                padding: '14px 16px',
+                borderRadius: 12,
+                border: '1px solid #cce3de',
+                background: '#f4fbf9',
+              }}
+            >
+              <div style={{ display: 'grid', gap: 3 }}>
+                <strong style={{ color: '#0f3936' }}>Bước 1: Tải file Excel mẫu · Bước 2: Chọn file tải lên</strong>
+                <small style={{ color: '#475569' }}>
+                  File mẫu đã điền sẵn danh mục hợp lệ của cửa hàng và 2 sản phẩm mẫu chuẩn định dạng.
+                </small>
+              </div>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="outline-button"
+                  disabled={importBusy}
+                  onClick={() => void downloadImportTemplate()}
+                >
+                  ⬇ Tải form Excel mẫu (.xlsx)
+                </button>
+                <label
+                  className="primary-button"
+                  style={{ cursor: importBusy ? 'not-allowed' : 'pointer', margin: 0 }}
+                >
+                  {importBusy ? 'Đang xử lý…' : '📂 Chọn file Excel tải lên'}
+                  <input
+                    type="file"
+                    accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    disabled={importBusy}
+                    style={{ display: 'none' }}
+                    onChange={event => {
+                      const file = event.target.files?.[0];
+                      if (file) void parseImportExcel(file);
+                      event.currentTarget.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+
+            {importRows.length > 0 && (
+              <div className="table-scroll" style={{ maxHeight: 340, border: '1px solid #e2ece9', borderRadius: 10 }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Dòng</th>
+                      <th>Tên sản phẩm</th>
+                      <th>Barcode</th>
+                      <th>Danh mục</th>
+                      <th>ĐVT</th>
+                      <th className="numeric">Giá vốn</th>
+                      <th className="numeric">Giá bán</th>
+                      <th>Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {importRows.map(row => (
+                      <tr key={`${row.rowNumber}-${row.barcode}`}>
+                        <td>#{row.rowNumber}</td>
+                        <td><strong>{row.name || '—'}</strong></td>
+                        <td><code>{row.barcode || '—'}</code></td>
+                        <td>{row.categoryName || '—'}</td>
+                        <td>{row.unit}</td>
+                        <td className="numeric">{money(row.costPrice)}</td>
+                        <td className="numeric"><strong>{money(row.sellingPrice)}</strong></td>
+                        <td>
+                          <StatusBadge
+                            tone={row.status === 'IMPORTED' ? 'green' : row.status === 'READY' ? 'cyan' : 'red'}
+                          >
+                            {row.message}
+                          </StatusBadge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+          <footer>
+            <button type="button" className="outline-button" disabled={importBusy} onClick={() => setImportOpen(false)}>
+              Đóng
+            </button>
+            <button
+              type="button"
+              className="primary-button"
+              disabled={importBusy || importRows.filter(r => r.status === 'READY').length === 0}
+              onClick={() => void submitImportRows()}
+            >
+              {importBusy
+                ? 'Đang tạo sản phẩm…'
+                : `Nhập ${importRows.filter(r => r.status === 'READY').length} sản phẩm hợp lệ`}
+            </button>
+          </footer>
+        </section>
+      </div>
+    )}
     {exportOpen && <div className="ui-modal" onMouseDown={event => { if (event.target === event.currentTarget) setExportOpen(false); }}><section className="ui-modal-card product-export-modal"><header><div><h2>Tùy chọn cột xuất Excel (.xlsx)</h2><p>Chọn các cột và hình ảnh cần nhúng trực tiếp vào bảng tính Excel.</p></div><button type="button" aria-label="Đóng" onClick={() => setExportOpen(false)}>×</button></header><div className="product-export-fields"><label><input type="checkbox" data-export-image defaultChecked/> <b>Ảnh sản phẩm (nhúng trực tiếp vào ô Excel)</b></label>{['Mã sản phẩm', 'Tên sản phẩm', 'Danh mục', 'Đơn vị', 'Tồn kho', 'Giá vốn', 'Giá bán', 'Barcode', 'Trạng thái'].map((label, index) => <label key={label}><input type="checkbox" data-export-field value={index} defaultChecked/> {label}</label>)}</div><footer><button className="outline-button" type="button" onClick={() => setExportOpen(false)}>Bỏ qua</button><button className="primary-button" type="button" onClick={exportProducts}>Xuất Excel kèm ảnh</button></footer></section></div>}
     {categoryModal && <div className="ui-modal" onMouseDown={event => { if (event.target === event.currentTarget) setCategoryModal(false); }}><div className="ui-modal-card category-manager-modal">
       <header><div><h2>Quản lý danh mục sản phẩm</h2><p>Tạo, cập nhật và ngừng danh mục không còn sử dụng.</p></div><button type="button" onClick={() => setCategoryModal(false)}>×</button></header>

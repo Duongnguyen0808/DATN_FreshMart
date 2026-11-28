@@ -471,42 +471,107 @@
   color: #0d9488;
 }
 
+.wde-comp-table-wrap {
+  border: 1px solid #d5e6e2;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.wde-comp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.wde-comp-table th,
+.wde-comp-table td {
+  padding: 11px 16px;
+  border-bottom: 1px solid #edf4f2;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.wde-comp-table tr:last-child th,
+.wde-comp-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.wde-comp-table th {
+  width: 38%;
+  background: #f4faf8;
+  color: #3d615d;
+  font-weight: 600;
+  border-right: 1px solid #edf4f2;
+}
+
+.wde-comp-table td {
+  color: #0f2928;
+}
+
+.wde-comp-table td code {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  color: #0f766e;
+  font-weight: 700;
+  font-size: 12.5px;
+}
+
 .wde-comp-actions {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
   gap: 10px;
-  margin-top: 2px;
+  margin-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .wde-comp-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .wde-comp-btn-secondary {
-  flex: 1;
-  padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #334155;
-  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid #cbd5e1 !important;
+  background: #f8fafc !important;
+  color: #1e293b !important;
+  font-size: 13px;
   font-weight: 700;
+  text-align: center;
   cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   transition: all 0.15s;
 }
 
 .wde-comp-btn-secondary:hover {
-  background: #f8fafc;
-  border-color: #94a3b8;
+  background: #f0fdfa !important;
+  border-color: #0d9488 !important;
+  color: #0f766e !important;
 }
 
 .wde-comp-btn-primary {
-  flex: 1.4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
   padding: 10px 16px;
-  border-radius: 10px;
-  border: none;
-  background: #0d9488;
-  color: #ffffff;
-  font-size: 13px;
+  border-radius: 11px;
+  border: 1px solid #0d9488 !important;
+  background: #0d9488 !important;
+  color: #ffffff !important;
+  font-size: 13.5px;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(13, 148, 136, 0.3);
+  box-shadow: 0 4px 12px rgba(13, 148, 136, 0.25);
   transition: all 0.15s;
 }
 

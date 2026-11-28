@@ -12,8 +12,6 @@ import { Icon } from '../ui/icon';
 import type { Inventory } from '../../lib/inventory-api';
 import type { FefoPromoCodeItem } from '../../lib/invoices-api';
 import { scoreViMatch } from '../../lib/vn-search';
-import { categoryTheme } from '../../lib/category-theme';
-import { CategoryBadge } from '../products/category-badge';
 import { api } from '../../lib/auth-api';
 import { CameraPreview } from '../../app/kho/mo-hinh-3d/camera-preview';
 import '../../app/kho/mo-hinh-3d/live-inbound.css';
@@ -501,7 +499,7 @@ export function PosCatalog({ rows, ready, loading, query, onQuery, onAdd, onAddB
             if (next) playPosScanSound('success');
           }}
           className="ui-action-button action-more"
-          title={soundEnabled ? 'Đang bật tiếng tít khi quét POS (bấm để tắt)' : 'Đang tắt tiếng tít khi quét POS (bấm để bật & thử tiếng)'}
+          title={soundEnabled ? 'Đang bật tiếng tít khi quét POS (bấm để tắt)' : 'Đang tắt tiếng tít khi quét POS (bấm để bật và thử tiếng)'}
           style={{ padding: '6px 10px', fontSize: '12px', fontWeight: 600 }}
         >
           {soundEnabled ? 'Tiếng tít: Bật' : 'Tiếng tít: Tắt'}
@@ -587,8 +585,8 @@ export function PosCatalog({ rows, ready, loading, query, onQuery, onAdd, onAddB
     )}
     {ready && (
       <div className="pos-categories" aria-label="Nhóm sản phẩm">
-        <button type="button" className="category-filter" style={categoryTheme().style} aria-pressed={!selectedCategory} onClick={() => setCategory('')}>
-          <Icon name="grid" size={16}/>Tất cả <span>{rows.length}</span>
+        <button type="button" className="category-filter" aria-pressed={!selectedCategory} onClick={() => setCategory('')}>
+          Tất cả <span>{rows.length}</span>
         </button>
         {bogoRowsCount > 0 && (
           <button
@@ -597,7 +595,7 @@ export function PosCatalog({ rows, ready, loading, query, onQuery, onAdd, onAddB
             aria-pressed={selectedCategory === '__bogo'}
             onClick={() => setCategory(selectedCategory === '__bogo' ? '' : '__bogo')}
           >
-            🎁 Mua 1 Tặng 1 <span>{bogoRowsCount}</span>
+            Mua 1 tặng 1 <span>{bogoRowsCount}</span>
           </button>
         )}
         {fefoRowsCount > 0 && (
@@ -607,28 +605,14 @@ export function PosCatalog({ rows, ready, loading, query, onQuery, onAdd, onAddB
             aria-pressed={selectedCategory === '__fefo'}
             onClick={() => setCategory(selectedCategory === '__fefo' ? '' : '__fefo')}
           >
-            🏷️ Xả cận hạn <span>{fefoRowsCount}</span>
+            Xả cận hạn <span>{fefoRowsCount}</span>
           </button>
         )}
         {categories.map(item => (
-          <button type="button" className="category-filter" style={categoryTheme(item).style} aria-pressed={item.id === selectedCategory} key={item.id} onClick={() => setCategory(item.id)}>
-            <Icon name={categoryTheme(item).icon} size={16}/>{item.name}
+          <button type="button" className="category-filter" aria-pressed={item.id === selectedCategory} key={item.id} onClick={() => setCategory(item.id)}>
+            {item.name}
           </button>
         ))}
-      </div>
-    )}
-    {ready && fefoRowsCount > 0 && (
-      <div className="pos-cashier-promo-hint" role="note">
-        <span>
-          <strong>Ưu đãi tự động tại quầy:</strong>{' '}
-          {bogoRowsCount > 0 && <>Có <b>{bogoRowsCount} sản phẩm Mua 1 Tặng 1</b> · </>}
-          <b>{fefoRowsCount} sản phẩm xả cận hạn</b> — chỉ cần chọn món, hệ thống tự động trừ tiền ưu đãi vào hóa đơn.
-        </span>
-        {bogoRowsCount > 0 && selectedCategory !== '__bogo' && (
-          <button type="button" onClick={() => setCategory('__bogo')}>
-            Xem món 1 Tặng 1 →
-          </button>
-        )}
       </div>
     )}
     {!ready ? <div className="pos-empty"><Icon name="store" size={40}/><h3>Bắt đầu phiên bán hàng</h3><p>Chọn ca làm việc và kho ở phía trên.<br/>Sản phẩm có trong kho sẽ xuất hiện tại đây.</p><Link href="/ca-lam-viec">Quản lý ca làm việc →</Link></div>
@@ -636,10 +620,8 @@ export function PosCatalog({ rows, ready, loading, query, onQuery, onAdd, onAddB
       : !shown.length ? <div className="pos-empty"><Icon name="search" size={36}/><h3>{query ? 'Không tìm thấy sản phẩm' : 'Kho chưa có sản phẩm'}</h3><p>{query ? 'Thử tên khác hoặc kiểm tra lại mã vạch.' : 'Kiểm tra kho đã chọn hoặc nhập hàng trước khi bán.'}</p>{query && <button type="button" onClick={() => onQuery('')}>Xóa tìm kiếm</button>}</div>
       : <><div className="pos-product-grid">{shown.map(stock => {
         const quantity = quantities[stock.skuId] ?? 0;
-        const badgeCategory = stock.sku.product.category;
         const promo = promoBySku?.[stock.skuId];
         const isBogo = Boolean(promo?.bogoEligible && stock.available >= 2);
-        const promoBadge = promoBadges?.[stock.skuId];
         const canAddMore = stock.available > quantity;
         const canAddBogoPair = isBogo && promo && onAddBogo && stock.available >= Math.max(2, quantity + (quantity % 2 === 1 ? 1 : 2));
         return (
@@ -649,8 +631,7 @@ export function PosCatalog({ rows, ready, loading, query, onQuery, onAdd, onAddB
             tabIndex={canAddMore ? 0 : -1}
             aria-disabled={!canAddMore}
             aria-label={`Thêm ${stock.sku.product.name}`}
-            className={`pos-product${isBogo ? ' is-bogo-card' : promo ? ' is-fefo-card' : ''}${!canAddMore ? ' is-disabled' : ''}`}
-            style={badgeCategory ? categoryTheme(badgeCategory).style : undefined}
+            className={`pos-product${!canAddMore ? ' is-disabled' : ''}`}
             onClick={() => { if (canAddMore) onAdd(stock); }}
             onKeyDown={e => {
               if (canAddMore && (e.key === 'Enter' || e.key === ' ')) {
@@ -661,41 +642,41 @@ export function PosCatalog({ rows, ready, loading, query, onQuery, onAdd, onAddB
           >
             <div className="pos-product-image">
               <ProductImage src={stock.sku.product.imageUrl} name={stock.sku.product.name} size="md"/>
-              {promoBadge && <span className={`pos-promo-pill${promoBadge.isBogo ? ' is-bogo' : ''}`}>{promoBadge.label}</span>}
               {quantity > 0 && <span key={quantity} className="pos-added">{quantity} trong giỏ</span>}
             </div>
-            {badgeCategory && <CategoryBadge category={badgeCategory}/>}
             <span className="pos-product-name">{stock.sku.product.name}</span>
             <small>
               {stock.sku.product.unit} · {stock.available > 0 ? `Còn ${stock.available}` : 'Hết hàng'}
               {promo ? ` · Hạn còn ${promo.daysRemaining} ngày` : ''}
             </small>
+            {isBogo ? (
+              <small className="pos-promo-text is-bogo">Mua 1 tặng 1</small>
+            ) : promo ? (
+              <small className="pos-promo-text is-fefo">
+                Xả cận hạn -{promo.discountPercent}% · Còn {new Intl.NumberFormat('vi-VN').format(Math.round(stock.sku.sellingPrice * (1 - promo.discountPercent / 100)))}đ
+              </small>
+            ) : null}
             <div className="pos-product-bottom">
               <div>
                 <strong>{new Intl.NumberFormat('vi-VN').format(stock.sku.sellingPrice)}<small>đ</small></strong>
-                {promo && !isBogo && (
-                  <span className="pos-fefo-subprice">
-                    Còn {new Intl.NumberFormat('vi-VN').format(Math.round(stock.sku.sellingPrice * (1 - promo.discountPercent / 100)))}đ
-                  </span>
-                )}
               </div>
               <span aria-hidden="true">+</span>
             </div>
             {isBogo && promo && onAddBogo && (
               <button
                 type="button"
-                className="pos-card-bogo-btn"
+                className="pos-card-bogo-link"
                 disabled={!canAddBogoPair}
                 onClick={event => {
                   event.stopPropagation();
                   onAddBogo(stock, promo);
                 }}
               >
-                🎁 {quantity === 1 ? 'Thêm +1 tặng miễn phí' : 'Bán 1 Tặng 1 (2 món)'}
+                {quantity === 1 ? '+ Thêm 1 món tặng miễn phí' : '+ Bán cặp 1 tặng 1'}
               </button>
             )}
           </div>
         );
-      })}</div><p className="pos-catalog-foot">Đang hiển thị {shown.length} sản phẩm · Bấm vào sản phẩm hoặc quét Barcode/QR để thêm vào giỏ (ưu đãi cận hạn & 1 Tặng 1 tự động áp dụng)</p></>}
+      })}</div><p className="pos-catalog-foot">Đang hiển thị {shown.length} sản phẩm · Bấm vào sản phẩm hoặc quét Barcode/QR để thêm vào giỏ (ưu đãi cận hạn và 1 tặng 1 tự động áp dụng)</p></>}
   </div>;
 }

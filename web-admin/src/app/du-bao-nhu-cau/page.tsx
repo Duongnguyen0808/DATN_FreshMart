@@ -247,8 +247,8 @@ function SimpleForecastPage() {
   return <main className="suite-page simple-forecast-page">
     <header className="suite-heading">
       <div>
-        <div className="breadcrumb">Dự báo & Điều phối</div>
-        <h1>Dự báo nhu cầu & điều phối chuỗi</h1>
+        <div className="breadcrumb">Dự báo và Điều phối</div>
+        <h1>Dự báo nhu cầu và điều phối chuỗi</h1>
         <p>Dự báo sức mua từng chi nhánh, ưu tiên điều chuyển hàng dư nội bộ trước khi đặt mua nhà cung cấp và cảnh báo lô cận hạn FEFO.</p>
       </div>
       <div className="heading-actions">
@@ -332,7 +332,7 @@ function SimpleForecastPage() {
       <section className="panel simple-forecast-table">
         <div className="panel-heading">
           <div>
-            <h2>Đề xuất điều chuyển & bổ sung hàng giữa các kho</h2>
+            <h2>Đề xuất điều chuyển và bổ sung hàng giữa các kho</h2>
             <p>Ưu tiên điều chuyển hàng dư từ chi nhánh khác (đã giữ lại tồn an toàn và dự báo bán của kho nguồn) trước khi đặt mua nhà cung cấp. Chưa có dữ liệu thời gian và chi phí tuyến đường để tối ưu vận chuyển.</p>
           </div>
         </div>
@@ -599,7 +599,7 @@ function SimpleForecastPage() {
       <section className="panel simple-forecast-recommendations">
         <div className="panel-heading">
           <div>
-            <h2>Phiếu điều chuyển & đề nghị mua đã khởi tạo</h2>
+            <h2>Phiếu điều chuyển và đề nghị mua đã khởi tạo</h2>
             <p>Theo dõi và phê duyệt các đề xuất điều phối hàng cho chi nhánh {forecast.store.name}.</p>
           </div>
           <div className="simple-forecast-rec-actions">

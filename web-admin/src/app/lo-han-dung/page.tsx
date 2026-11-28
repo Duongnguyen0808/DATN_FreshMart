@@ -414,7 +414,7 @@ function Lots() {
       </section>
 
       <details className="panel lots-settings">
-        <summary>Quy cách nhập & thời gian cung ứng</summary>
+        <summary>Quy cách nhập và thời gian cung ứng</summary>
         <p>Mọi số tồn và số bán giữ theo đơn vị sản phẩm. Ví dụ 1 thùng nhập = 24 hộp bán. Thời gian cung ứng là số ngày kế hoạch, cần đối chiếu nhà cung cấp.</p>
         <select
           aria-label="Chọn sản phẩm cấu hình nhập"

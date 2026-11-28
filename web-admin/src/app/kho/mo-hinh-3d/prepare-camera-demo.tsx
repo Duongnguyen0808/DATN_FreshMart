@@ -16,7 +16,7 @@ export function EspReceivingGuide() {
   return <section className="esp-guide" aria-label="Quy trình nhận hàng IoT">
     <article><b>01 · Chuẩn bị kiện</b><p>Chọn sản phẩm từ đơn mua hàng, nhập số lượng và hạn sử dụng. In phiếu QR, dán lên kiện.</p></article>
     <article><b>02 · ESP32-CAM đọc mã</b><p>Mở mô hình 3D, chọn kiện để chạy demo. Tại bước quét, đưa tem trước thiết bị; web tự hiện thông tin kiện.</p></article>
-    <article><b>03 · Đối chiếu & nhập kho</b><p>Nhân viên xác nhận hàng thực nhận. Hệ thống lập phiếu, cộng tồn và chạy tiếp mô hình. Quét lặp không cộng lần hai.</p></article>
+    <article><b>03 · Đối chiếu và nhập kho</b><p>Nhân viên xác nhận hàng thực nhận. Hệ thống lập phiếu, cộng tồn và chạy tiếp mô hình. Quét lặp không cộng lần hai.</p></article>
   </section>;
 }
 
