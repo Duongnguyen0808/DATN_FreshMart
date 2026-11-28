@@ -2,13 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../../lib/auth-api';
-import { PosScannerEngine, type NativeBarcodeDetector } from '../../../lib/pos-camera-scanner';
 
 type Connection = { origin: string; id: number };
 type CameraState = 'idle' | 'connecting' | 'connected' | 'error';
 type CameraDeviceStatus = { cameraIp: string; ssid: string; hostIp: string; port: string; updatedAt: string | null };
-type SyncWifiResult = { synced: boolean; ssid: string; hostIp: string; cameraIp: string; port: string; message: string };
-type PosScanResult = { decoded: boolean; reason?: string; code: string | null; format: string | null; resolvedSkuId: string | null; resolvedBarcode: string | null };
 
 const pause = (ms: number, signal: AbortSignal) =>
   new Promise<void>(resolve => {
@@ -47,39 +44,24 @@ function extractLatestJpeg(buffer: Uint8Array): { frame: Uint8Array | null; rema
   };
 }
 
-function dataUrlToUint8(dataUrl: string): Uint8Array {
-  const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1]! : dataUrl;
-  const bin = atob(base64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
 export function CameraPreview({
   onFrameBytes,
-  onCodeDetected,
   compact = false,
 }: {
   onFrameBytes?: (bytes: Uint8Array) => void;
   onCodeDetected?: (code: string) => void;
   compact?: boolean;
 } = {}) {
-  const [sourceMode, setSourceMode] = useState<'esp32' | 'webcam'>('esp32');
   const [address, setAddress] = useState('');
   const [connection, setConnection] = useState<Connection | null>(null);
-  const [status, setStatus] = useState<CameraState>('idle');
+  const [status, setStatus] = useState<CameraState>('connecting');
   const [frame, setFrame] = useState('');
-  const [syncing, setSyncing] = useState(false);
-  const [message, setMessage] = useState('Đang kiểm tra tín hiệu ESP32-CAM…');
+  const [message, setMessage] = useState('Đang kết nối luồng hình trực tiếp từ ESP32-CAM…');
   const autoConnectedIp = useRef('');
-  const statusRef = useRef<CameraState>('idle');
+  const statusRef = useRef<CameraState>('connecting');
   const currentBlobUrlRef = useRef('');
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const lastDetectedRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
   const onFrameBytesRef = useRef(onFrameBytes);
   onFrameBytesRef.current = onFrameBytes;
-  const onCodeDetectedRef = useRef(onCodeDetected);
-  onCodeDetectedRef.current = onCodeDetected;
 
   const updateStatus = useCallback((next: CameraState) => {
     statusRef.current = next;
@@ -97,7 +79,7 @@ export function CameraPreview({
     const trimmed = rawAddress.trim();
     if (!trimmed) {
       updateStatus('connecting');
-      setMessage('Đang kiểm tra luồng ESP32-CAM từ hệ thống…');
+      setMessage('Đang nhận luồng video trực tiếp từ mạch ESP32-CAM…');
       setConnection({ origin: '', id: Date.now() % 4294967295 });
       return;
     }
@@ -108,36 +90,15 @@ export function CameraPreview({
       localStorage.setItem('freshmart-camera-preview', trimmed);
       setAddress(trimmed);
       updateStatus('connecting');
-      setMessage(`Đang kết nối ESP32-CAM (${parsed.hostname})…`);
+      setMessage(`Đang kết nối mạch ESP32-CAM (${parsed.hostname})…`);
       setConnection({ origin: parsed.origin, id: Date.now() % 4294967295 });
     } catch {
       updateStatus('error');
-      setMessage('Địa chỉ IP chưa hợp lệ. Bạn có thể chuyển sang Camera máy / ĐT để quét mã ngay.');
+      setMessage('Địa chỉ IP ESP32-CAM chưa hợp lệ.');
     }
   }, [updateStatus]);
 
-  const syncWifiWithLaptop = useCallback(async () => {
-    if (syncing) return;
-    setSyncing(true);
-    setMessage('Đang đồng bộ Wi-Fi và IP với ESP32-CAM…');
-    try {
-      const result = await api<SyncWifiResult>('iot/camera-sync-wifi', 'POST', {});
-      if (result.cameraIp) {
-        autoConnectedIp.current = result.cameraIp;
-        openAddress(result.cameraIp);
-      } else {
-        openAddress(address);
-      }
-    } catch {
-      setMessage('Không tìm thấy ESP32-CAM. Bấm "Camera máy / ĐT" để dùng webcam quét QR.');
-      updateStatus('error');
-    } finally {
-      setSyncing(false);
-    }
-  }, [address, openAddress, syncing, updateStatus]);
-
   useEffect(() => {
-    if (sourceMode !== 'esp32') return;
     const saved = localStorage.getItem('freshmart-camera-preview')?.trim() ?? '';
     if (saved) {
       setAddress(saved);
@@ -160,13 +121,15 @@ export function CameraPreview({
     };
     void pollDeviceIp();
     const timer = window.setInterval(() => {
-      if (statusRef.current === 'error') void pollDeviceIp();
-    }, 3500);
+      if (statusRef.current === 'error') {
+        openAddress(address);
+      }
+    }, 3000);
     return () => {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [openAddress, sourceMode]);
+  }, [openAddress]);
 
   useEffect(() => {
     return () => {
@@ -177,9 +140,8 @@ export function CameraPreview({
     };
   }, []);
 
-  // ESP32-CAM Stream Effect (Fast-fail within ~1.4s when hardware is offline instead of hanging!)
   useEffect(() => {
-    if (sourceMode !== 'esp32' || !connection) return;
+    if (!connection) return;
     const { origin, id } = connection;
     const controller = new AbortController();
     let active = true;
@@ -225,7 +187,7 @@ export function CameraPreview({
       }
     };
 
-    const request = async (url: string, timeout = 1500) =>
+    const request = async (url: string, timeout = 1800) =>
       fetch(url, {
         cache: 'no-store',
         credentials: 'omit',
@@ -242,17 +204,18 @@ export function CameraPreview({
       origin.startsWith('http://');
 
     const run = async () => {
-      updateStatus('connecting');
-      setMessage('Đang kết nối nhanh tới ESP32-CAM…');
+      if (!frame) {
+        updateStatus('connecting');
+        setMessage('Đang mở luồng hình trực tiếp ESP32-CAM…');
+      }
 
-      // Step 1: Fast probe (1.2s) on Backend latest frame so we NEVER hang on an idle multipart stream!
       let hasInitialFrame = false;
       try {
-        const probe = await request(backendLatestUrl(), 1200);
+        const probe = await request(backendLatestUrl(), 1600);
         if (probe.ok && probe.headers.get('content-type')?.includes('image/')) {
           await showFrame(new Uint8Array(await probe.arrayBuffer()));
           hasInitialFrame = true;
-          if (active) setMessage('Đã kết nối ESP32-CAM · Đưa mã QR vào khung ngắm.');
+          if (active) setMessage('Đã kết nối ESP32-CAM · Đưa mã QR vào khung ngắm để quét tự động.');
         }
       } catch {
         // Ignore probe timeout
@@ -260,34 +223,31 @@ export function CameraPreview({
 
       if (!active) return;
 
-      // Step 2: If backend didn't have a recent pushed frame, try direct LAN snapshot ONLY when HTTP is allowed
       if (!hasInitialFrame && origin && !isMixedContentBlocked) {
         try {
-          const directProbe = await request(`${origin}/snapshot?t=${Date.now()}`, 1200);
+          const directProbe = await request(`${origin}/snapshot?t=${Date.now()}`, 1400);
           if (directProbe.ok && directProbe.headers.get('content-type')?.includes('image/')) {
             await showFrame(new Uint8Array(await directProbe.arrayBuffer()));
             hasInitialFrame = true;
             if (active) setMessage('Đã kết nối trực tiếp ESP32-CAM · Đưa mã QR vào khung ngắm.');
           }
         } catch {
-          // Direct LAN unreachable
+          // Ignore LAN error
         }
       }
 
       if (!active) return;
 
-      // Fast fail if neither Cloud relay nor LAN ESP32-CAM responded within ~1.2s!
       if (!hasInitialFrame) {
         updateStatus('error');
-        setMessage('ESP32-CAM hiện chưa cấp nguồn hoặc chưa gửi hình. Hãy chuyển sang "Camera máy / ĐT" để quét QR ngay!');
+        setMessage('Đang chờ mạch ESP32-CAM kết nối Wi-Fi và gửi hình lên hệ thống…');
         return;
       }
 
-      // Step 3: Stream smooth MJPEG frames now that we know camera is online
       const streamController = new AbortController();
       let lastFrame = Date.now();
       const watchdog = window.setInterval(() => {
-        if (Date.now() - lastFrame > 3200) streamController.abort();
+        if (Date.now() - lastFrame > 3500) streamController.abort();
       }, 500);
 
       try {
@@ -316,7 +276,7 @@ export function CameraPreview({
               lastFrame = Date.now();
               void showFrame(extracted.frame);
               if (active) {
-                setMessage('Đã kết nối ESP32-CAM · Đưa mã QR vào khung ngắm.');
+                setMessage('Đã kết nối mượt ESP32-CAM · Đưa mã QR vào khung ngắm, hệ thống tự bắt mã tức thì.');
               }
             } else if (pending.length > 384 * 1024) {
               pending = new Uint8Array(0);
@@ -336,19 +296,19 @@ export function CameraPreview({
       let failures = 0;
       while (active) {
         try {
-          const relayResp = await request(backendLatestUrl(), 1500);
+          const relayResp = await request(backendLatestUrl(), 1800);
           if (relayResp.ok && relayResp.headers.get('content-type')?.includes('image/')) {
             await showFrame(new Uint8Array(await relayResp.arrayBuffer()));
             failures = 0;
-            await pause(110, controller.signal);
+            await pause(100, controller.signal);
             continue;
           }
           throw new Error('no relay frame');
         } catch {
           failures += 1;
-          if (failures >= 2) {
+          if (failures >= 3) {
             updateStatus('error');
-            setMessage('Mất tín hiệu ESP32-CAM. Bấm "Thử lại" hoặc dùng "Camera máy / ĐT".');
+            setMessage('Đang chờ mạch ESP32-CAM gửi lại khung hình…');
             return;
           }
         }
@@ -361,220 +321,32 @@ export function CameraPreview({
       active = false;
       controller.abort();
     };
-  }, [backendApiBase, connection, sourceMode, updateStatus]);
-
-  // Browser Webcam / Phone Camera Mode Effect
-  useEffect(() => {
-    if (sourceMode !== 'webcam') return;
-    let active = true;
-    let mediaStream: MediaStream | null = null;
-    let detector: NativeBarcodeDetector | null = null;
-    let engine: PosScannerEngine | null = null;
-    let scanBusy = false;
-    let tick = 0;
-
-    try {
-      engine = new PosScannerEngine();
-    } catch {
-      engine = null;
-    }
-
-    if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
-      void (async () => {
-        try {
-          const BD = (window as unknown as {
-            BarcodeDetector: {
-              new (opts?: { formats: string[] }): NativeBarcodeDetector;
-              getSupportedFormats?: () => Promise<string[]>;
-            };
-          }).BarcodeDetector;
-          let formats = ['qr_code', 'ean_13', 'ean_8', 'code_128', 'code_39'];
-          if (typeof BD.getSupportedFormats === 'function') {
-            const sup = await BD.getSupportedFormats();
-            formats = formats.filter(f => sup.includes(f));
-          }
-          if (formats.length) detector = new BD({ formats });
-        } catch {
-          detector = null;
-        }
-      })();
-    }
-
-    updateStatus('connecting');
-    setMessage('Đang mở Camera máy tính / điện thoại…');
-
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      updateStatus('error');
-      setMessage('Trình duyệt không hỗ trợ mở camera trực tiếp.');
-      return;
-    }
-
-    navigator.mediaDevices
-      .getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-      })
-      .then(stream => {
-        if (!active) {
-          stream.getTracks().forEach(t => t.stop());
-          return;
-        }
-        mediaStream = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play().catch(() => {});
-        }
-        updateStatus('connected');
-        setMessage('Camera máy đang hoạt động · Đưa mã QR / mã vạch vào khung ngắm.');
-      })
-      .catch(() => {
-        if (!active) return;
-        updateStatus('error');
-        setMessage('Chưa cấp quyền Camera trên trình duyệt. Hãy cho phép quyền Camera hoặc bấm nút Xác nhận bên dưới.');
-      });
-
-    const emitCode = (raw: string) => {
-      const code = raw.trim();
-      if (!code) return;
-      const now = Date.now();
-      if (lastDetectedRef.current.code === code && now - lastDetectedRef.current.at < 1800) return;
-      lastDetectedRef.current = { code, at: now };
-      setMessage(`✓ Đã đọc mã: ${code}`);
-      onCodeDetectedRef.current?.(code);
-    };
-
-    const offscreen = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-    const interval = window.setInterval(async () => {
-      if (!active || scanBusy || !videoRef.current || videoRef.current.readyState < 2) return;
-      scanBusy = true;
-      tick += 1;
-      try {
-        const video = videoRef.current;
-        if (offscreen && video.videoWidth > 0 && video.videoHeight > 0) {
-          const side = Math.min(video.videoWidth, video.videoHeight);
-          const sx = Math.floor((video.videoWidth - side) / 2);
-          const sy = Math.floor((video.videoHeight - side) / 2);
-          offscreen.width = 480;
-          offscreen.height = 480;
-          const ctx = offscreen.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(video, sx, sy, side, side, 0, 0, 480, 480);
-            const dataUrl = offscreen.toDataURL('image/jpeg', 0.8);
-            onFrameBytesRef.current?.(dataUrlToUint8(dataUrl));
-
-            if (engine) {
-              const { outcome } = await engine.scanVideoFrame(video, detector, tick);
-              if (outcome.qrList.length > 0) {
-                emitCode(outcome.qrList[0]!.code);
-                return;
-              }
-              if (outcome.oneD) {
-                emitCode(outcome.oneD.code);
-                return;
-              }
-            }
-
-            if (tick % 3 === 0) {
-              const res = await api<PosScanResult>('iot/camera/pos-scan', 'POST', { source: 'image', imageDataUrl: dataUrl }, 2200);
-              if (active && res.decoded && (res.code || res.resolvedBarcode)) {
-                emitCode(res.code ?? res.resolvedBarcode!);
-              }
-            }
-          }
-        }
-      } catch {
-        // Ignore transient decode error
-      } finally {
-        scanBusy = false;
-      }
-    }, 320);
-
-    return () => {
-      active = false;
-      window.clearInterval(interval);
-      if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
-    };
-  }, [sourceMode, updateStatus]);
-
-  const connect = (event: { preventDefault(): void }) => {
-    event.preventDefault();
-    openAddress(address);
-  };
+  }, [backendApiBase, connection, updateStatus]);
 
   return (
     <section className={`li-camera-preview${compact ? ' is-compact' : ''}`}>
-      <div
-        className="li-camera-mode-switch"
-        style={{
-          display: 'flex',
-          gap: 6,
-          marginBottom: 8,
-          justifyContent: compact ? 'center' : 'flex-start',
-          flexWrap: 'wrap',
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => setSourceMode('esp32')}
-          style={{
-            minHeight: 30,
-            padding: '4px 10px',
-            fontSize: 12,
-            fontWeight: 700,
-            borderRadius: 8,
-            border: sourceMode === 'esp32' ? '1px solid #0d9488' : '1px solid #cbd5e1',
-            background: sourceMode === 'esp32' ? '#0d9488' : '#ffffff',
-            color: sourceMode === 'esp32' ? '#ffffff' : '#334155',
-            cursor: 'pointer',
-          }}
-        >
-          ESP32-CAM
-        </button>
-        <button
-          type="button"
-          onClick={() => setSourceMode('webcam')}
-          style={{
-            minHeight: 30,
-            padding: '4px 10px',
-            fontSize: 12,
-            fontWeight: 700,
-            borderRadius: 8,
-            border: sourceMode === 'webcam' ? '1px solid #0d9488' : '1px solid #cbd5e1',
-            background: sourceMode === 'webcam' ? '#0d9488' : '#ffffff',
-            color: sourceMode === 'webcam' ? '#ffffff' : '#334155',
-            cursor: 'pointer',
-          }}
-        >
-          Camera máy / ĐT
-        </button>
-      </div>
-
-      {!compact && sourceMode === 'esp32' && (
+      {!compact && (
         <>
           <h3>Hình trực tiếp từ ESP32-CAM</h3>
-          <p>Đồng bộ Wi-Fi và IP với thiết bị (tự động lấy nét tương phản QR).</p>
+          <p>Luồng video trực tiếp từ mạch ESP32-CAM (tự động nhận diện QR và mã vạch).</p>
           <div className="li-camera-controls">
-            <label htmlFor="esp-camera-ip">Địa chỉ IP camera</label>
+            <label htmlFor="esp-camera-ip">Địa chỉ IP ESP32-CAM</label>
             <div>
               <input
                 id="esp-camera-ip"
                 value={address}
                 onChange={event => setAddress(event.target.value)}
                 onKeyDown={event => {
-                  if (event.key === 'Enter') connect(event);
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    openAddress(address);
+                  }
                 }}
-                placeholder="Tự động nhận IP (VD: 192.168.1.86)"
+                placeholder="Tự động đồng bộ từ ESP32-CAM"
                 autoComplete="off"
               />
               <button type="button" onClick={() => openAddress(address)}>
-                {status === 'connected' ? 'Làm mới' : status === 'error' ? 'Thử lại' : status === 'connecting' ? 'Đang mở…' : 'Kết nối'}
-              </button>
-              <button
-                type="button"
-                onClick={() => void syncWifiWithLaptop()}
-                disabled={syncing}
-                style={{ background: '#0c5e58' }}
-              >
-                {syncing ? 'Đang đồng bộ…' : 'Đồng bộ Wi-Fi'}
+                {status === 'connected' ? 'Làm mới' : 'Kết nối lại'}
               </button>
             </div>
           </div>
@@ -582,42 +354,24 @@ export function CameraPreview({
       )}
 
       <div className="li-camera-image" aria-busy={status === 'connecting'}>
-        {sourceMode === 'webcam' ? (
-          <video
-            ref={videoRef}
-            autoPlay
-            muted
-            playsInline
-            style={{ width: '100%', height: '100%', objectFit: 'cover', display: status === 'connected' ? 'block' : 'none' }}
+        {frame && (
+          <img
+            src={frame}
+            alt="Hình trực tiếp từ ESP32-CAM"
+            decoding="async"
+            onError={() => setFrame('')}
+            style={{
+              filter: 'contrast(1.08) brightness(1.02)',
+              imageRendering: 'auto',
+              transform: 'translateZ(0)',
+            }}
           />
-        ) : (
-          frame &&
-          status !== 'error' && (
-            <img
-              src={frame}
-              alt="Hình trực tiếp từ ESP32-CAM"
-              decoding="async"
-              onError={() => setFrame('')}
-              style={{
-                filter: 'contrast(1.08) brightness(1.02)',
-                imageRendering: 'auto',
-                transform: 'translateZ(0)',
-              }}
-            />
-          )
         )}
         <span className="li-camera-target" aria-hidden="true" />
-        {((sourceMode === 'esp32' && (!frame || status === 'error')) ||
-          (sourceMode === 'webcam' && status !== 'connected')) && (
+        {!frame && (
           <span className="li-camera-placeholder">
-            {status === 'connecting' && <i className="li-camera-spinner" />}
-            {status === 'connecting'
-              ? 'Đang mở camera…'
-              : status === 'error'
-                ? sourceMode === 'esp32'
-                  ? 'ESP32-CAM chưa bật'
-                  : 'Chưa mở được camera'
-                : 'Chưa kết nối camera'}
+            <i className="li-camera-spinner" />
+            {status === 'connecting' ? 'Đang kết nối ESP32-CAM…' : 'Đang chờ tín hiệu ESP32-CAM…'}
           </span>
         )}
       </div>
@@ -626,12 +380,11 @@ export function CameraPreview({
         <small className={`li-camera-status ${status}`} role="status">
           {message}
         </small>
-        {status === 'error' && sourceMode === 'esp32' && (
-          <div className="li-camera-compact-actions" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-            <button type="button" onClick={() => setSourceMode('webcam')} style={{ background: '#0d9488', color: '#fff', borderColor: '#0d9488' }}>
-              Dùng Camera máy / ĐT
+        {compact && status === 'error' && (
+          <div className="li-camera-compact-actions" style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+            <button type="button" onClick={() => openAddress(address)}>
+              Kết nối lại ESP32-CAM
             </button>
-            <button type="button" onClick={() => openAddress(address)}>Thử lại ESP32</button>
           </div>
         )}
       </div>

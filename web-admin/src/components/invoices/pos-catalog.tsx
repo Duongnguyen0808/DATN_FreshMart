@@ -535,49 +535,13 @@ export function PosCatalog({ rows, ready, loading, query, onQuery, onAdd, onAddB
       <section className="pos-inline-scanner" aria-label="Camera quét mã sản phẩm">
         <div className="pos-inline-scanner-head">
           <div className="pos-inline-scanner-tabs">
-            <button
-              type="button"
-              className={`ui-action-button ${cameraMode === 'esp32' ? 'action-approve' : 'action-more'}`}
-              onClick={() => setCameraMode('esp32')}
-            >
-              ESP32-CAM
-            </button>
-            <button
-              type="button"
-              className={`ui-action-button ${cameraMode === 'webcam' ? 'action-approve' : 'action-more'}`}
-              onClick={() => setCameraMode('webcam')}
-              title="Dùng Webcam laptop hoặc Camera iPhone"
-            >
-              Webcam / iPhone
-            </button>
+            <span className="ui-action-button action-approve" style={{ pointerEvents: 'none' }}>
+              ESP32-CAM trực tiếp
+            </span>
           </div>
           <button type="button" className="ui-action-button action-more" onClick={() => setScannerOpen(false)}>✕</button>
         </div>
-        {cameraMode === 'webcam' && videoDevices.length > 1 && (
-          <div style={{ width: '100%', maxWidth: 280, display: 'flex', gap: 6, alignItems: 'center' }}>
-            <select
-              aria-label="Chọn thiết bị camera"
-              value={selectedDeviceId}
-              onChange={event => setSelectedDeviceId(event.target.value)}
-              style={{ flex: 1, minHeight: 26, height: 26, fontSize: 11, padding: '2px 6px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff' }}
-            >
-              <option value="">Tự động (Ưu tiên camera sau / iPhone)</option>
-              {videoDevices.map((d, index) => (
-                <option key={d.deviceId || index} value={d.deviceId}>
-                  {d.label || `Camera ${index + 1}`}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        {cameraMode === 'esp32' ? (
-          <CameraPreview compact onFrameBytes={bytes => { latestEspBytesRef.current = { bytes, at: Date.now() }; }} />
-        ) : (
-          <div className="pos-inline-scanner-video">
-            <video ref={videoRef} autoPlay muted playsInline />
-            <div className="pos-inline-scanner-guide" />
-          </div>
-        )}
+        <CameraPreview compact onFrameBytes={bytes => { latestEspBytesRef.current = { bytes, at: Date.now() }; }} />
         <div className={`pos-inline-scanner-status${scanTone === 'warn' ? ' is-warn' : ''}`} role="status">
           <span>{scanStatus}</span>
         </div>

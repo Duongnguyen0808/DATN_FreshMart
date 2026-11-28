@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
@@ -58,12 +59,19 @@ void loadSavedWifiConfig() {
   String savedPass = wifiPrefs.getString("pass", "");
   String savedApi = wifiPrefs.getString("apiUrl", "");
   wifiPrefs.end();
-  if (savedSsid.length() > 0) {
+
+  // Always prefer compiled WIFI_SSID primary network on boot; keep savedSsid only if WIFI_SSID is empty.
+  if (String(WIFI_SSID).length() == 0 && savedSsid.length() > 0) {
     runtimeSsid = savedSsid;
     runtimePassword = savedPass;
   }
-  if (savedApi.startsWith("http://") || savedApi.startsWith("https://")) {
+
+  // Never let stale LAN http://192.168.x.x override compiled Cloud https:// API_URL!
+  const bool compiledIsHttps = String(API_URL).startsWith("https://");
+  if (savedApi.startsWith("https://") || (!compiledIsHttps && savedApi.startsWith("http://"))) {
     runtimeApiUrl = savedApi;
+  } else {
+    runtimeApiUrl = API_URL;
   }
 }
 
@@ -307,9 +315,16 @@ bool sendCode(const String &code) {
   event["payload"]["reader"] = "ESP32-CAM";
   event["payload"]["capture"] = "CAMERA";
   String body; serializeJson(event, body);
+  const bool useTls = runtimeApiUrl.startsWith("https://");
   for (int attempt = 0; attempt < 3; ++attempt) {
-    HTTPClient http; http.setTimeout(3000);
-    if (!http.begin(runtimeApiUrl)) return false;
+    WiFiClient plainClient;
+    WiFiClientSecure secureClient;
+    if (useTls) secureClient.setInsecure();
+    HTTPClient http;
+    http.setConnectTimeout(4500);
+    http.setTimeout(5000);
+    const bool begun = useTls ? http.begin(secureClient, runtimeApiUrl) : http.begin(plainClient, runtimeApiUrl);
+    if (!begun) return false;
     http.addHeader("Content-Type", "application/json");
     http.addHeader("x-iot-device-token", IOT_INGEST_TOKEN);
     http.addHeader("x-iot-device-ip", WiFi.localIP().toString());
@@ -324,16 +339,18 @@ bool sendCode(const String &code) {
   return false;
 }
 
-// Persistent Keep-Alive uploader reads from shared PSRAM buffer (zero camera sensor lock contention).
+// Persistent Keep-Alive uploader reads from shared PSRAM buffer (supports both Cloud HTTPS and LAN HTTP).
 void cameraUploadTask(void *) {
-  WiFiClient uploadClient;
+  WiFiClient plainUploadClient;
+  WiFiClientSecure secureUploadClient;
+  secureUploadClient.setInsecure();
   HTTPClient http;
   http.setReuse(true);
   String activeUrl = "";
   uint32_t lastUploadedSeq = 0;
 
   while (true) {
-    vTaskDelay(pdMS_TO_TICKS(32)); // ~25 FPS continuous push to backend
+    vTaskDelay(pdMS_TO_TICKS(45));
     if (WiFi.status() != WL_CONNECTED) {
       vTaskDelay(pdMS_TO_TICKS(200));
       continue;
@@ -344,6 +361,7 @@ void cameraUploadTask(void *) {
     if (!url.endsWith("/events")) continue;
     url.remove(url.length() - 7);
     url += "/camera-frames";
+    const bool useTls = url.startsWith("https://");
 
     uint8_t *jpeg = nullptr;
     size_t length = 0;
@@ -361,13 +379,17 @@ void cameraUploadTask(void *) {
     lastUploadedSeq = seqNow;
 
     String timestamp = currentIsoTimestamp();
-    uploadClient.setNoDelay(true);
-    http.setConnectTimeout(900);
-    http.setTimeout(1200);
+    if (!useTls) plainUploadClient.setNoDelay(true);
+    http.setConnectTimeout(useTls ? 4500 : 900);
+    http.setTimeout(useTls ? 5000 : 1200);
     if (url != activeUrl) {
       http.end();
-      if (!http.begin(uploadClient, url)) {
+      const bool begun = useTls
+        ? http.begin(secureUploadClient, url)
+        : http.begin(plainUploadClient, url);
+      if (!begun) {
         free(jpeg);
+        vTaskDelay(pdMS_TO_TICKS(300));
         continue;
       }
       activeUrl = url;
@@ -403,9 +425,10 @@ void cameraUploadTask(void *) {
         }
       }
     } else {
+      Serial.printf("Camera upload HTTP err=%d (%s)\n", status, url.c_str());
       http.end();
       activeUrl = "";
-      vTaskDelay(pdMS_TO_TICKS(350));
+      vTaskDelay(pdMS_TO_TICKS(400));
     }
   }
 }
@@ -478,7 +501,7 @@ void loop() {
       Serial.println("Camera capture task could not start.");
     }
     if (SERVER_QR_DECODING) {
-      if (xTaskCreatePinnedToCore(cameraUploadTask, "cameraUpload", 8192, nullptr, 1, nullptr, 1) != pdPASS) {
+      if (xTaskCreatePinnedToCore(cameraUploadTask, "cameraUpload", 16384, nullptr, 1, nullptr, 1) != pdPASS) {
         Serial.println("Camera upload task could not start.");
       }
     } else {
