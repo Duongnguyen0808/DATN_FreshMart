@@ -65,50 +65,13 @@ void loadSavedWifiConfig() {
     runtimePassword = savedPass;
   }
 
-  // Never let stale LAN http://192.168.x.x override compiled Cloud https:// API_URL!
+  // Keep Cloud HTTPS API_URL; ignore stale local LAN http:// URLs
   const bool compiledIsHttps = String(API_URL).startsWith("https://");
   if (savedApi.startsWith("https://") || (!compiledIsHttps && savedApi.startsWith("http://"))) {
     runtimeApiUrl = savedApi;
   } else {
     runtimeApiUrl = API_URL;
   }
-}
-
-void selectBestAvailableWifi() {
-  WiFi.mode(WIFI_STA);
-  int count = WiFi.scanNetworks(false, false, false, 180);
-  if (count <= 0) {
-    WiFi.scanDelete();
-    return;
-  }
-  // 1) If runtimeSsid (most recently synced from laptop) is visible in range, prefer it immediately!
-  for (int i = 0; i < count; ++i) {
-    if (WiFi.SSID(i) == runtimeSsid && runtimeSsid.length() > 0) {
-      WiFi.scanDelete();
-      return;
-    }
-  }
-#ifdef HAS_KNOWN_WIFI_NETWORKS
-  // 2) Otherwise pick the strongest laptop Wi-Fi profile currently in range!
-  int bestRssi = -999;
-  const KnownWifiEntry *bestMatch = nullptr;
-  for (int i = 0; i < count; ++i) {
-    String scanned = WiFi.SSID(i);
-    int rssi = WiFi.RSSI(i);
-    for (size_t k = 0; k < KNOWN_WIFI_COUNT; ++k) {
-      if (scanned == KNOWN_WIFI_NETWORKS[k].ssid && rssi > bestRssi) {
-        bestRssi = rssi;
-        bestMatch = &KNOWN_WIFI_NETWORKS[k];
-      }
-    }
-  }
-  if (bestMatch) {
-    runtimeSsid = bestMatch->ssid;
-    runtimePassword = bestMatch->password;
-    Serial.printf("Auto-matched laptop Wi-Fi profile in range: %s (%d dBm)\n", runtimeSsid.c_str(), bestRssi);
-  }
-#endif
-  WiFi.scanDelete();
 }
 
 void saveWifiConfig(const String &ssid, const String &pass, const String &apiUrl) {
@@ -481,46 +444,60 @@ void setup() {
   printSerialStatus("FM_STATUS:");
   pollSerialProvisioning();
 
-  QRCodeReaderSetupErr result = SETUP_CAMERA_INIT_ERROR;
-  for (int attempt = 1; attempt <= 3; ++attempt) {
-    result = reader.setup();
-    if (result == SETUP_OK || result == SETUP_NO_PSRAM_ERROR) break;
-    esp_camera_deinit();
-    pinMode(32, OUTPUT); digitalWrite(32, HIGH); delay(100);
-    digitalWrite(32, LOW); delay(150);
-  }
-  if (result != SETUP_OK) { Serial.printf("Camera setup failed (code %d).\n", static_cast<int>(result)); return; }
-  cameraReady = true;
-  previewLock = xSemaphoreCreateMutex();
-  if (!previewLock) { cameraReady = false; return; }
-
-  pollSerialProvisioning();
+  // Start Wi-Fi connection ASAP (non-blocking) so Serial provisioning & Wi-Fi never wait on camera hardware!
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(false);
   esp_wifi_set_ps(WIFI_PS_NONE);
-  selectBestAvailableWifi();
-  Serial.printf("Camera initialized. Connecting Wi-Fi (%s)...\n", runtimeSsid.c_str());
   lastConnect = millis();
-  if (runtimePassword.length() > 0) WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
-  else WiFi.begin(runtimeSsid.c_str());
+  if (runtimeSsid.length() > 0) {
+    Serial.printf("Connecting Wi-Fi (%s)...\n", runtimeSsid.c_str());
+    if (runtimePassword.length() > 0) WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
+    else WiFi.begin(runtimeSsid.c_str());
+  } else {
+    Serial.println("Waiting for laptop Wi-Fi sync over USB...");
+  }
+
+  // Cleanly power-cycle OV2640 sensor (PWDN = GPIO 32) before esp_camera_init to recover from soft-reset latchups
+  pinMode(32, OUTPUT);
+  digitalWrite(32, HIGH);
+  delay(120);
+  digitalWrite(32, LOW);
+  delay(120);
+  pollSerialProvisioning();
+
+  QRCodeReaderSetupErr result = SETUP_CAMERA_INIT_ERROR;
+  for (int attempt = 1; attempt <= 3; ++attempt) {
+    result = reader.setup();
+    if (result == SETUP_OK || result == SETUP_NO_PSRAM_ERROR) break;
+    esp_camera_deinit();
+    digitalWrite(32, HIGH); delay(150);
+    digitalWrite(32, LOW); delay(150);
+    pollSerialProvisioning();
+  }
+  if (result != SETUP_OK) {
+    Serial.printf("Camera setup failed (code %d).\n", static_cast<int>(result));
+    return;
+  }
+  cameraReady = true;
+  previewLock = xSemaphoreCreateMutex();
+  if (!previewLock) { cameraReady = false; return; }
+  pollSerialProvisioning();
 }
 
 void loop() {
   pollSerialProvisioning();
-  if (!cameraReady) { delay(500); return; }
   if (WiFi.status() != WL_CONNECTED) {
     previewAddressPrinted = false;
-    if (millis() - lastConnect > 9000) {
+    if (runtimeSsid.length() > 0 && millis() - lastConnect > 8000) {
       lastConnect = millis();
-      selectBestAvailableWifi();
       WiFi.disconnect(false, true);
       delay(40);
       if (runtimePassword.length() > 0) WiFi.begin(runtimeSsid.c_str(), runtimePassword.c_str());
       else WiFi.begin(runtimeSsid.c_str());
     }
-    delay(40);
+    delay(30);
     return;
   }
   if (!previewAddressPrinted) {
@@ -528,6 +505,7 @@ void loop() {
     printSerialStatus("FM_STATUS:");
     previewAddressPrinted = true;
   }
+  if (!cameraReady) { delay(250); return; }
   if (!serviceStarted) {
     serviceStarted = true;
     configTime(0, 0, "pool.ntp.org", "time.google.com");

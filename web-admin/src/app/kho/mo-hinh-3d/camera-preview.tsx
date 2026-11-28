@@ -6,6 +6,9 @@ import { api } from '../../../lib/auth-api';
 type Connection = { origin: string; id: number };
 type CameraState = 'idle' | 'connecting' | 'connected' | 'error';
 type CameraDeviceStatus = { cameraIp: string; ssid: string; hostIp: string; port: string; updatedAt: string | null };
+type LocalBridgeSync = { synced: boolean; ssid?: string; cameraIp?: string };
+
+const LOCAL_WIFI_BRIDGE = 'http://127.0.0.1:4099';
 
 const pause = (ms: number, signal: AbortSignal) =>
   new Promise<void>(resolve => {
@@ -56,8 +59,10 @@ export function CameraPreview({
   const [connection, setConnection] = useState<Connection | null>(null);
   const [status, setStatus] = useState<CameraState>('connecting');
   const [frame, setFrame] = useState('');
-  const [message, setMessage] = useState('Đang kết nối luồng hình trực tiếp từ ESP32-CAM…');
+  const [syncing, setSyncing] = useState(false);
+  const [message, setMessage] = useState('Đang đồng bộ Wi-Fi hiện tại của máy và mở ESP32-CAM…');
   const autoConnectedIp = useRef('');
+  const localBridgeAvailable = useRef(false);
   const statusRef = useRef<CameraState>('connecting');
   const currentBlobUrlRef = useRef('');
   const onFrameBytesRef = useRef(onFrameBytes);
@@ -90,7 +95,7 @@ export function CameraPreview({
       localStorage.setItem('freshmart-camera-preview', trimmed);
       setAddress(trimmed);
       updateStatus('connecting');
-      setMessage(`Đang kết nối mạch ESP32-CAM (${parsed.hostname})…`);
+      setMessage(`Đang mở luồng ESP32-CAM (${parsed.hostname})…`);
       setConnection({ origin: parsed.origin, id: Date.now() % 4294967295 });
     } catch {
       updateStatus('error');
@@ -98,13 +103,46 @@ export function CameraPreview({
     }
   }, [updateStatus]);
 
+  const triggerLaptopWifiSync = useCallback(async () => {
+    setSyncing(true);
+    try {
+      const resp = await fetch(`${LOCAL_WIFI_BRIDGE}/sync-wifi`, {
+        method: 'POST',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(8500),
+      });
+      if (resp.ok) {
+        localBridgeAvailable.current = true;
+        const data = (await resp.json()) as LocalBridgeSync;
+        if (data.cameraIp) {
+          autoConnectedIp.current = data.cameraIp;
+          openAddress(data.cameraIp);
+          return true;
+        }
+        if (data.ssid) {
+          setMessage(`Đã cấp Wi-Fi "${data.ssid}" từ máy tính sang ESP32-CAM · Đang mở hình…`);
+          openAddress(address);
+          return true;
+        }
+      }
+    } catch {
+      localBridgeAvailable.current = false;
+    } finally {
+      setSyncing(false);
+    }
+    openAddress(address);
+    return false;
+  }, [address, openAddress]);
+
   useEffect(() => {
     const saved = localStorage.getItem('freshmart-camera-preview')?.trim() ?? '';
     if (saved) {
       setAddress(saved);
       autoConnectedIp.current = saved;
     }
+    // Start streaming immediately AND trigger live laptop Wi-Fi sync in parallel!
     openAddress(saved);
+    void triggerLaptopWifiSync();
 
     let alive = true;
     const pollDeviceIp = async () => {
@@ -122,14 +160,14 @@ export function CameraPreview({
     void pollDeviceIp();
     const timer = window.setInterval(() => {
       if (statusRef.current === 'error') {
-        openAddress(address);
+        void triggerLaptopWifiSync();
       }
-    }, 3000);
+    }, 3500);
     return () => {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [openAddress]);
+  }, [openAddress, triggerLaptopWifiSync]);
 
   useEffect(() => {
     return () => {
@@ -196,6 +234,8 @@ export function CameraPreview({
 
     const backendLatestUrl = () => `${backendApiBase()}/iot/camera-latest.jpg?t=${Date.now()}`;
     const backendStreamUrl = () => `${backendApiBase()}/iot/camera-stream?sid=${id}`;
+    const localSnapshotUrl = () => `${LOCAL_WIFI_BRIDGE}/snapshot?t=${Date.now()}`;
+    const localStreamUrl = () => `${LOCAL_WIFI_BRIDGE}/stream?sid=${id}`;
 
     const isMixedContentBlocked =
       typeof window !== 'undefined' &&
@@ -203,61 +243,20 @@ export function CameraPreview({
       Boolean(origin) &&
       origin.startsWith('http://');
 
-    const run = async () => {
-      if (!frame) {
-        updateStatus('connecting');
-        setMessage('Đang mở luồng hình trực tiếp ESP32-CAM…');
-      }
-
-      let hasInitialFrame = false;
-      try {
-        const probe = await request(backendLatestUrl(), 1600);
-        if (probe.ok && probe.headers.get('content-type')?.includes('image/')) {
-          await showFrame(new Uint8Array(await probe.arrayBuffer()));
-          hasInitialFrame = true;
-          if (active) setMessage('Đã kết nối ESP32-CAM · Đưa mã QR vào khung ngắm để quét tự động.');
-        }
-      } catch {
-        // Ignore probe timeout
-      }
-
-      if (!active) return;
-
-      if (!hasInitialFrame && origin && !isMixedContentBlocked) {
-        try {
-          const directProbe = await request(`${origin}/snapshot?t=${Date.now()}`, 1400);
-          if (directProbe.ok && directProbe.headers.get('content-type')?.includes('image/')) {
-            await showFrame(new Uint8Array(await directProbe.arrayBuffer()));
-            hasInitialFrame = true;
-            if (active) setMessage('Đã kết nối trực tiếp ESP32-CAM · Đưa mã QR vào khung ngắm.');
-          }
-        } catch {
-          // Ignore LAN error
-        }
-      }
-
-      if (!active) return;
-
-      if (!hasInitialFrame) {
-        updateStatus('error');
-        setMessage('Đang chờ mạch ESP32-CAM kết nối Wi-Fi và gửi hình lên hệ thống…');
-        return;
-      }
-
+    const consumeMultipartStream = async (streamUrl: string) => {
       const streamController = new AbortController();
       let lastFrame = Date.now();
       const watchdog = window.setInterval(() => {
         if (Date.now() - lastFrame > 3500) streamController.abort();
       }, 500);
-
       try {
-        const response = await fetch(backendStreamUrl(), {
+        const response = await fetch(streamUrl, {
           cache: 'no-store',
           credentials: 'omit',
           signal: AbortSignal.any([controller.signal, streamController.signal]),
         });
         if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('multipart/')) {
-          throw new Error('stream unavailable');
+          return false;
         }
         const reader = response.body.getReader();
         let pending: Uint8Array = new Uint8Array(0);
@@ -276,31 +275,103 @@ export function CameraPreview({
               lastFrame = Date.now();
               void showFrame(extracted.frame);
               if (active) {
-                setMessage('Đã kết nối mượt ESP32-CAM · Đưa mã QR vào khung ngắm, hệ thống tự bắt mã tức thì.');
+                setMessage('Đã kết nối ESP32-CAM · Đưa mã QR vào khung ngắm, hệ thống tự bắt mã tức thì.');
               }
             } else if (pending.length > 384 * 1024) {
               pending = new Uint8Array(0);
             }
           }
+          return true;
         } finally {
           await reader.cancel().catch(() => {});
         }
       } catch {
-        // Fallback to snapshot polling
+        return false;
       } finally {
         window.clearInterval(watchdog);
         streamController.abort();
+      }
+    };
+
+    const run = async () => {
+      if (!frame) {
+        updateStatus('connecting');
+        setMessage('Đang tự động nhận Wi-Fi từ máy tính và mở ESP32-CAM…');
+      }
+
+      let hasInitialFrame = false;
+      let useLocalStream = false;
+
+      // 1) Try ultra-fast 0ms local laptop bridge snapshot first (works on HTTPS via 127.0.0.1!)
+      try {
+        const localProbe = await request(localSnapshotUrl(), 1500);
+        if (localProbe.ok && localProbe.headers.get('content-type')?.includes('image/')) {
+          await showFrame(new Uint8Array(await localProbe.arrayBuffer()));
+          hasInitialFrame = true;
+          useLocalStream = true;
+          localBridgeAvailable.current = true;
+          if (active) setMessage('Đã kết nối ESP32-CAM tốc độ cao · Đưa mã QR vào khung ngắm.');
+        }
+      } catch {
+        // Local bridge not on this device or still syncing Wi-Fi
+      }
+
+      if (!active) return;
+
+      // 2) Try Cloud relay snapshot
+      if (!hasInitialFrame) {
+        try {
+          const probe = await request(backendLatestUrl(), 1800);
+          if (probe.ok && probe.headers.get('content-type')?.includes('image/')) {
+            await showFrame(new Uint8Array(await probe.arrayBuffer()));
+            hasInitialFrame = true;
+            if (active) setMessage('Đã kết nối ESP32-CAM · Đưa mã QR vào khung ngắm để quét tự động.');
+          }
+        } catch {
+          // Ignore probe timeout
+        }
+      }
+
+      if (!active) return;
+
+      // 3) Try direct LAN snapshot if HTTP allowed
+      if (!hasInitialFrame && origin && !isMixedContentBlocked) {
+        try {
+          const directProbe = await request(`${origin}/snapshot?t=${Date.now()}`, 1400);
+          if (directProbe.ok && directProbe.headers.get('content-type')?.includes('image/')) {
+            await showFrame(new Uint8Array(await directProbe.arrayBuffer()));
+            hasInitialFrame = true;
+          }
+        } catch {
+          // Ignore LAN error
+        }
+      }
+
+      if (!active) return;
+
+      if (!hasInitialFrame) {
+        updateStatus('error');
+        setMessage('Đang đồng bộ Wi-Fi mới sang mạch ESP32-CAM, vui lòng chờ giây lát…');
+        return;
+      }
+
+      if (useLocalStream) {
+        await consumeMultipartStream(localStreamUrl());
+      }
+      if (active) {
+        await consumeMultipartStream(backendStreamUrl());
       }
 
       if (!active) return;
       let failures = 0;
       while (active) {
         try {
-          const relayResp = await request(backendLatestUrl(), 1800);
+          const targetUrl = localBridgeAvailable.current ? localSnapshotUrl() : backendLatestUrl();
+          const relayResp = await request(targetUrl, 1800);
           if (relayResp.ok && relayResp.headers.get('content-type')?.includes('image/')) {
             await showFrame(new Uint8Array(await relayResp.arrayBuffer()));
             failures = 0;
-            await pause(100, controller.signal);
+            await pause(90, controller.signal);
             continue;
           }
           throw new Error('no relay frame');
@@ -308,7 +379,7 @@ export function CameraPreview({
           failures += 1;
           if (failures >= 3) {
             updateStatus('error');
-            setMessage('Đang chờ mạch ESP32-CAM gửi lại khung hình…');
+            setMessage('Đang tự động đồng bộ lại Wi-Fi với ESP32-CAM…');
             return;
           }
         }
@@ -328,7 +399,7 @@ export function CameraPreview({
       {!compact && (
         <>
           <h3>Hình trực tiếp từ ESP32-CAM</h3>
-          <p>Luồng video trực tiếp từ mạch ESP32-CAM (tự động nhận diện QR và mã vạch).</p>
+          <p>Tự động lấy Wi-Fi đang kết nối trên Laptop cấp cho ESP32-CAM và mở luồng video trực tiếp.</p>
           <div className="li-camera-controls">
             <label htmlFor="esp-camera-ip">Địa chỉ IP ESP32-CAM</label>
             <div>
@@ -342,11 +413,11 @@ export function CameraPreview({
                     openAddress(address);
                   }
                 }}
-                placeholder="Tự động đồng bộ từ ESP32-CAM"
+                placeholder="Tự động đồng bộ từ Laptop"
                 autoComplete="off"
               />
-              <button type="button" onClick={() => openAddress(address)}>
-                {status === 'connected' ? 'Làm mới' : 'Kết nối lại'}
+              <button type="button" onClick={() => void triggerLaptopWifiSync()} disabled={syncing}>
+                {syncing ? 'Đang lấy Wi-Fi…' : status === 'connected' ? 'Làm mới' : 'Đồng bộ Wi-Fi và mở'}
               </button>
             </div>
           </div>
@@ -371,7 +442,7 @@ export function CameraPreview({
         {!frame && (
           <span className="li-camera-placeholder">
             <i className="li-camera-spinner" />
-            {status === 'connecting' ? 'Đang kết nối ESP32-CAM…' : 'Đang chờ tín hiệu ESP32-CAM…'}
+            {syncing ? 'Đang cấp Wi-Fi cho ESP32-CAM…' : 'Đang mở ESP32-CAM…'}
           </span>
         )}
       </div>
@@ -382,8 +453,8 @@ export function CameraPreview({
         </small>
         {compact && status === 'error' && (
           <div className="li-camera-compact-actions" style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-            <button type="button" onClick={() => openAddress(address)}>
-              Kết nối lại ESP32-CAM
+            <button type="button" onClick={() => void triggerLaptopWifiSync()} disabled={syncing}>
+              {syncing ? 'Đang đồng bộ Wi-Fi…' : 'Đồng bộ Wi-Fi và mở lại'}
             </button>
           </div>
         )}
