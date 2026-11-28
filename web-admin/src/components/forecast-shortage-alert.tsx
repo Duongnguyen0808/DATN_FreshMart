@@ -99,12 +99,12 @@ export function ForecastAlertBadge({ item }: { item: ForecastAlert }) {
       <summary
         style={{
           whiteSpace: 'nowrap',
-          background: '#ffffff',
-          border: '1px solid #cbd5e1',
-          color: '#0f766e',
+          background: tone === 'critical' ? '#fef2f2' : '#fffbeb',
+          border: tone === 'critical' ? '1px solid #fecaca' : '1px solid #fde68a',
+          color: tone === 'critical' ? '#dc2626' : '#b45309',
           padding: '2px 8px',
           borderRadius: 6,
-          fontWeight: 600,
+          fontWeight: 700,
         }}
       >
         {tone === 'critical' ? 'Cần xử lý gấp' : 'Cần bổ sung'} · {number(item.shortageQuantity)} {item.unit}
@@ -196,7 +196,7 @@ export function ForecastShortageBanner({ items, loading, unavailable, missingFor
           </p>
         </div>
 
-        {/* Clean White Outlined Stat Pills (no colored fills, only logo teal & slate text) */}
+        {/* Highlighted Semantic Alert Stat Pills */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {outOfStock > 0 && (
             <span
@@ -207,16 +207,16 @@ export function ForecastShortageBanner({ items, loading, unavailable, missingFor
                 height: 32,
                 padding: '0 11px',
                 borderRadius: 6,
-                background: '#ffffff',
-                border: '1px solid #e2e8f0',
-                color: '#475569',
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                color: '#b91c1c',
                 fontSize: 12,
-                fontWeight: 500,
+                fontWeight: 600,
                 whiteSpace: 'nowrap',
               }}
             >
               <span>Hết tồn</span>
-              <b style={{ color: '#0f766e', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{outOfStock}</b>
+              <b style={{ color: '#dc2626', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{outOfStock}</b>
             </span>
           )}
           {lowStock > 0 && (
@@ -228,16 +228,16 @@ export function ForecastShortageBanner({ items, loading, unavailable, missingFor
                 height: 32,
                 padding: '0 11px',
                 borderRadius: 6,
-                background: '#ffffff',
-                border: '1px solid #e2e8f0',
-                color: '#475569',
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                color: '#b45309',
                 fontSize: 12,
-                fontWeight: 500,
+                fontWeight: 600,
                 whiteSpace: 'nowrap',
               }}
             >
               <span>Sắp thiếu</span>
-              <b style={{ color: '#0f766e', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{lowStock}</b>
+              <b style={{ color: '#d97706', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{lowStock}</b>
             </span>
           )}
           <span
@@ -248,16 +248,16 @@ export function ForecastShortageBanner({ items, loading, unavailable, missingFor
               height: 32,
               padding: '0 11px',
               borderRadius: 6,
-              background: '#ffffff',
-              border: '1px solid #e2e8f0',
-              color: '#475569',
+              background: '#fef2f2',
+              border: '1px solid #fecaca',
+              color: '#991b1b',
               fontSize: 12,
-              fontWeight: 500,
+              fontWeight: 600,
               whiteSpace: 'nowrap',
             }}
           >
             <span>Tổng cần bù</span>
-            <b style={{ color: '#0f766e', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>+{number(totalShortageQty)}</b>
+            <b style={{ color: '#dc2626', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>+{number(totalShortageQty)}</b>
           </span>
 
           <div className="forecast-shortage-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 2 }}>
@@ -346,12 +346,12 @@ export function ForecastShortageBanner({ items, loading, unavailable, missingFor
                       style={{
                         flexShrink: 0,
                         fontSize: 11,
-                        fontWeight: 600,
-                        padding: '1px 7px',
-                        borderRadius: 4,
-                        background: '#ffffff',
-                        border: '1px solid #cbd5e1',
-                        color: '#475569',
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: 5,
+                        background: isZero ? '#fef2f2' : '#fffbeb',
+                        border: isZero ? '1px solid #fca5a5' : '1px solid #fcd34d',
+                        color: isZero ? '#dc2626' : '#d97706',
                         whiteSpace: 'nowrap',
                       }}
                     >
@@ -360,12 +360,12 @@ export function ForecastShortageBanner({ items, loading, unavailable, missingFor
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 12, color: '#64748b' }}>
                     <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {item.storeName} · Tồn: <b style={{ color: '#0f172a', fontWeight: 600, background: 'transparent', border: 0, padding: 0, margin: 0 }}>{number(item.available)} {item.unit}</b>
+                      {item.storeName} · Tồn: <b style={{ color: isZero ? '#dc2626' : '#0f172a', fontWeight: 700, background: 'transparent', border: 0, padding: 0, margin: 0 }}>{number(item.available)} {item.unit}</b>
                     </span>
                     <span
                       style={{
                         flexShrink: 0,
-                        color: '#0f766e',
+                        color: '#dc2626',
                         fontWeight: 700,
                         fontSize: 12,
                         fontVariantNumeric: 'tabular-nums',

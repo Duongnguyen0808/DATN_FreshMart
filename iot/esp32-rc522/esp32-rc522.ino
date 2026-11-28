@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
@@ -144,6 +145,15 @@ String utcTimestamp() {
   return String(formatted);
 }
 
+bool beginApiHttp(HTTPClient &http, WiFiClient &plainClient, WiFiClientSecure &secureClient, const String &url) {
+  if (url.startsWith("https://")) {
+    secureClient.setInsecure();
+    secureClient.setHandshakeTimeout(8);
+    return http.begin(secureClient, url);
+  }
+  return http.begin(plainClient, url);
+}
+
 bool postEvent(const char *url, JsonDocument &event) {
   const String timestamp = utcTimestamp();
   if (timestamp.isEmpty()) {
@@ -157,10 +167,13 @@ bool postEvent(const char *url, JsonDocument &event) {
 
   String body;
   serializeJson(event, body);
+  const String targetUrl(url);
   for (uint8_t attempt = 0; attempt < POST_ATTEMPTS; ++attempt) {
+    WiFiClient plainClient;
+    WiFiClientSecure secureClient;
     HTTPClient http;
-    http.setTimeout(5000);
-    if (!http.begin(url)) {
+    http.setTimeout(7000);
+    if (!beginApiHttp(http, plainClient, secureClient, targetUrl)) {
       Serial.println("Could not initialize HTTP client.");
       return false;
     }
@@ -199,9 +212,11 @@ bool postHeartbeat() {
   event["warehouseId"] = WAREHOUSE_ID;
   String body;
   serializeJson(event, body);
+  WiFiClient plainClient;
+  WiFiClientSecure secureClient;
   HTTPClient http;
-  http.setTimeout(5000);
-  if (!http.begin(runtimeHeartbeatUrl)) return false;
+  http.setTimeout(7000);
+  if (!beginApiHttp(http, plainClient, secureClient, runtimeHeartbeatUrl)) return false;
   http.addHeader("Content-Type", "application/json");
   http.addHeader("x-iot-device-token", IOT_INGEST_TOKEN);
   http.addHeader("x-iot-device-ip", WiFi.localIP().toString());
@@ -212,6 +227,16 @@ bool postHeartbeat() {
 
 void applyHostIp(const String &hostIp) {
   if (hostIp.isEmpty()) return;
+  if (hostIp.startsWith("https://") || hostIp.startsWith("http://")) {
+    String base = hostIp;
+    if (base.endsWith("/")) base.remove(base.length() - 1);
+    runtimeRfidUrl = base + "/api/v1/iot/access/rfid";
+    runtimeDoorUrl = base + "/api/v1/iot/door/event";
+    runtimeHeartbeatUrl = base + "/api/v1/iot/access/heartbeat";
+    return;
+  }
+  // Keep Cloud HTTPS endpoints configured in config.local.h; do not overwrite with an offline local LAN IP.
+  if (String(RFID_API_URL).startsWith("https://")) return;
   runtimeRfidUrl = "http://" + hostIp + ":4000/api/v1/iot/access/rfid";
   runtimeDoorUrl = "http://" + hostIp + ":4000/api/v1/iot/door/event";
   runtimeHeartbeatUrl = "http://" + hostIp + ":4000/api/v1/iot/access/heartbeat";
@@ -234,7 +259,9 @@ void saveWifiConfig(const String &ssid, const String &pass, const String &hostIp
   if (!wifiPrefs.begin("freshmart", false)) return;
   wifiPrefs.putString("ssid", ssid);
   wifiPrefs.putString("pass", pass);
-  if (hostIp.length() > 0) wifiPrefs.putString("hostIp", hostIp);
+  if (hostIp.length() > 0 && !String(RFID_API_URL).startsWith("https://")) {
+    wifiPrefs.putString("hostIp", hostIp);
+  }
   wifiPrefs.end();
 }
 
@@ -244,6 +271,7 @@ void printSerialStatus(const char *prefix = "FM_STATUS:") {
   doc["warehouseId"] = WAREHOUSE_ID;
   doc["ssid"] = WiFi.status() == WL_CONNECTED ? WiFi.SSID() : runtimeSsid;
   doc["ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "";
+  doc["apiUrl"] = runtimeRfidUrl;
   doc["connected"] = WiFi.status() == WL_CONNECTED;
   doc["rfidVersion"] = detectedRfidVersion;
   doc["ssPin"] = activeSsPin;
