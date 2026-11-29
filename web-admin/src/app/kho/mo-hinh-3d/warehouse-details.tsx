@@ -42,8 +42,8 @@ export function WarehouseDetails({ paused = false }: { paused?: boolean }) {
   return <group>
     <YardWorker paused={paused}/>
     {/* Concrete expansion joints: flat markings, no obstacles in vehicle paths. */}
-    {[-5,0,5].map(z => <mesh key={`joint-${z}`} rotation={[-Math.PI/2,0,0]} position={[0,-.043,z]}><planeGeometry args={[16,.024]}/><meshStandardMaterial color="#87939e" roughness={0.95}/></mesh>)}
-    {[-4,0,4].map(x => <mesh key={`joint-x-${x}`} rotation={[-Math.PI/2,0,0]} position={[x,-.043,0]}><planeGeometry args={[.024,13.4]}/><meshStandardMaterial color="#87939e" roughness={0.95}/></mesh>)}
+    {[-5,0,5].map(z => <mesh key={`joint-${z}`} rotation={[-Math.PI/2,0,0]} position={[0,-.042,z]}><planeGeometry args={[16,.024]}/><meshStandardMaterial color="#87939e" roughness={0.95} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1}/></mesh>)}
+    {[-4,0,4].map(x => <mesh key={`joint-x-${x}`} rotation={[-Math.PI/2,0,0]} position={[x,-.042,0]}><planeGeometry args={[.024,13.4]}/><meshStandardMaterial color="#87939e" roughness={0.95} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1}/></mesh>)}
     {/* Service walkway outside vehicle and forklift routes */}
     <mesh rotation={[-Math.PI/2,0,0]} position={[-16,-.025,0]} receiveShadow><planeGeometry args={[2.1,14.2]}/><meshStandardMaterial color="#aeb9c2" roughness={0.86}/></mesh>
     {[-17.05,-14.95].map(x => <mesh key={x} rotation={[-Math.PI/2,0,0]} position={[x,-.01,0]}><planeGeometry args={[.07,14.2]}/><meshStandardMaterial color="#e2e8f0" roughness={0.6}/></mesh>)}
@@ -67,7 +67,7 @@ export function WarehouseDetails({ paused = false }: { paused?: boolean }) {
       <mesh position={[x, .35, 0]} castShadow><boxGeometry args={[.12, .26, 13]}/><meshStandardMaterial color="#d99b1e" roughness={0.48} metalness={0.2}/></mesh>
     </group>)}
     {[-6, 5.8].map(z => <mesh key={z} position={[0, 4.65, z]} castShadow><boxGeometry args={[16.2, .22, .22]}/><meshStandardMaterial color="#3b4c5a" metalness={0.55} roughness={0.42}/></mesh>)}
-    {[-6.2, -3.3].map(x => <mesh key={x} position={[x, -.033, -.8]} rotation={[-Math.PI/2, 0, 0]}><planeGeometry args={[.08, 10]}/><meshStandardMaterial color="#d99b1e" roughness={0.52}/></mesh>)}
+    {[-6.2, -3.3].map(x => <mesh key={x} position={[x, -.032, -.8]} rotation={[-Math.PI/2, 0, 0]}><planeGeometry args={[.08, 10]}/><meshStandardMaterial color="#d99b1e" roughness={0.52} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2}/></mesh>)}
     {/* Inspection desk and empty pallet return area, beside the building. */}
     <group position={[-12, 0, 2]}>
       <mesh position={[0, -.015, 0]} rotation={[-Math.PI/2, 0, 0]} receiveShadow><planeGeometry args={[5.2, 7]}/><meshStandardMaterial color="#b9c3c9" map={padConcreteTex ?? undefined} roughness={0.86}/></mesh>

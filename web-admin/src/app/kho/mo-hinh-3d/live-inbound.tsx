@@ -604,6 +604,36 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
     }
     return map;
   }, [fefoRisks, warehouseId]);
+  const rackItems = useMemo(() => stocked.slice(0, 9), [stocked]);
+  const campusWarehouses = useMemo(() => {
+    if (!warehouse) return [];
+    return [
+      warehouse,
+      ...warehouses
+        .filter(w => w.id !== warehouse.id)
+        .sort((a, b) => Number(b.id === destId && flow === 'transfer') - Number(a.id === destId && flow === 'transfer'))
+        .slice(0, 2),
+    ].map(w => ({
+      id: w.id,
+      name: w.name,
+      code: w.code,
+      storeName: w.store.name,
+      items: w.id === warehouse.id ? stocked : flow === 'transfer' && w.id === destId ? destItems.filter(i => i.onHand > 0) : campusStock[w.id] ?? [],
+    }));
+  }, [warehouse, warehouses, destId, flow, stocked, destItems, campusStock]);
+  const demoProduct = useMemo(() => {
+    if (flow === 'transfer') {
+      return (
+        (activeTransfer?.items[0]?.sku.product ? { ...activeTransfer.items[0].sku.product, code: activeTransfer.code } : null) ??
+        (transferItem ? { ...transferItem.sku.product, code: transferItem.sku.code } : null)
+      );
+    }
+    return (
+      (prepared?.product ? { ...prepared.product, code: prepared.tagId } : null) ??
+      movingStock?.sku.product ??
+      (movingEvent?.mappedSku ? { ...movingEvent.mappedSku.product, code: movingEvent.mappedSku.code } : null)
+    );
+  }, [flow, activeTransfer, transferItem, prepared, movingStock, movingEvent]);
   const selectedExistingTransfer = realTransfers.find(t => t.id === selectedExistingTransferId) ?? null;
   const startTransferDemo = async () => {
     setTransferError('');
@@ -1089,12 +1119,9 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
             accessDoorState={access.door?.state ?? 'UNKNOWN'} accessAlert={access.activeAlerts.length > 0}
             accessFocus={!!accessKind || doorInspector} accessEmployeePhase={accessKind || doorInspector ? access.phase : 'IDLE'} accessEmployeeName={access.lastAccess?.employee?.name ?? access.monitor.cards[0]?.employee.name} onAccessMotionComplete={access.motionComplete} onSelectDoor={() => setDoorInspector(true)}
             destinationWarehouseId={flow === 'transfer' ? destId : ''}
-            campusWarehouses={[warehouse, ...warehouses.filter(w => w.id !== warehouse.id)
-              .sort((a, b) => Number(b.id === destId && flow === 'transfer') - Number(a.id === destId && flow === 'transfer')).slice(0, 2)]
-              .map(w => ({ id: w.id, name: w.name, code: w.code, storeName: w.store.name,
-                items: w.id === warehouse.id ? stocked : flow === 'transfer' && w.id === destId ? destItems.filter(i => i.onHand > 0) : campusStock[w.id] ?? [] }))}
-            transferMode={flow === 'transfer'} items={stocked.slice(0, 9)} selectedItem={selected} onSelectItem={setSelected} selectedZone={zone} onSelectZone={setZone} demoState={motion} demoPaused={paused} fefoRiskBySku={fefoRiskBySku}
-            demoProduct={flow === 'transfer' ? ((activeTransfer?.items[0]?.sku.product ? { ...activeTransfer.items[0].sku.product, code: activeTransfer.code } : null) ?? (transferItem ? { ...transferItem.sku.product, code: transferItem.sku.code } : null)) : (prepared?.product ? { ...prepared.product, code: prepared.tagId } : null) ?? movingStock?.sku.product ?? (movingEvent?.mappedSku ? { ...movingEvent.mappedSku.product, code: movingEvent.mappedSku.code } : null)}
+            campusWarehouses={campusWarehouses}
+            transferMode={flow === 'transfer'} items={rackItems} selectedItem={selected} onSelectItem={setSelected} selectedZone={zone} onSelectZone={setZone} demoState={motion} demoPaused={paused} fefoRiskBySku={fefoRiskBySku}
+            demoProduct={demoProduct}
             demoInventory={flow === 'transfer' ? transferItem : movingStock} speedMultiplier={speedMultiplier}/>}
           <div className="live-scene-status" aria-live="polite">
             <span className={`li-dot ${running ? 'on' : ''}`} /><div><span className={`li-flow-tag ${accessKind ? access.phase === 'ALERT' ? 'alert' : 'access' : flow}`}>{accessKind ? `IOT · ${ACCESS_NAMES[accessKind].toUpperCase()}` : flow === 'inbound' ? 'LUỒNG 1 · NHẬP HÀNG' : 'LUỒNG CHUYỂN HÀNG'}</span><strong>{motionLabel}</strong><small>{motionHint}{!accessKind && queue.length > 0 && ` · ${queue.length} kiện chờ hiển thị`}</small></div>

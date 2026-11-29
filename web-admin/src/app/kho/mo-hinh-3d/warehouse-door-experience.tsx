@@ -59,7 +59,6 @@ export function useWarehouseDoor(warehouseId: string, speedMultiplier: number = 
   const [busy, setBusy] = useState(false);
   const [sessionInfo, setSessionInfo] = useState<AccessSessionInfo | null>(null);
   const [now, setNow] = useState(Date.now());
-  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
   const latestMonitor = useRef(monitor);
   latestMonitor.current = monitor;
   const lastSeenScanId = useRef<string | null>(null);
@@ -106,6 +105,7 @@ export function useWarehouseDoor(warehouseId: string, speedMultiplier: number = 
       } catch (reason) { if (active) setError(errorMessage(reason)); }
     })(); };
     reload();
+    if (!enabled) return () => { active = false; sequence.current++; pendingMotion.current?.resolve(false); pendingMotion.current = null; };
     const timer = window.setInterval(reload, 1500);
     const unsubscribe = subscribeWarehouseAccess(reload, setConnected);
     return () => { active = false; window.clearInterval(timer); unsubscribe(); sequence.current++; pendingMotion.current?.resolve(false); pendingMotion.current = null; };
@@ -130,8 +130,11 @@ export function useWarehouseDoor(warehouseId: string, speedMultiplier: number = 
   const openLimit = monitor.mode === 'SIMULATION' ? monitor.simulationDoorOpenSeconds ?? 10 : monitor.maxDoorOpenSeconds ?? 30;
 
   useEffect(() => {
-    // Không tự nhảy sang trạng thái cảnh báo khi đang ở màn hình chờ bình thường
-  }, []);
+    if (!enabled || !door?.openSince) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [enabled, door?.openSince]);
 
   const simulate = useCallback(async (body: object) => {
     if (!warehouseId) throw new Error('Hãy chọn kho.');

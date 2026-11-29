@@ -1,9 +1,10 @@
 'use client';
 
-import { Fragment, Suspense, useEffect, useMemo, useRef } from 'react';
+import { Fragment, memo, Suspense, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Billboard, ContactShadows, Environment, Lightformer, MapControls, Text } from '@react-three/drei';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Inventory } from '../../../lib/inventory-api';
 import {
   ForkliftVehicle,
@@ -24,7 +25,6 @@ import {
   getAsphaltTexture,
   getCartonTexture,
   getConcreteYardTexture,
-  getCorrugatedBumpTexture,
   getCorrugatedMetalTexture,
   getEpoxyConcreteTexture,
   getEpoxyRoughnessTexture,
@@ -147,35 +147,91 @@ function Label({ children, position, color = '#0f172a', bg = '#ffffff', border =
     </Billboard>
   );
 }
-const RACK_POST_GEO = new THREE.BoxGeometry(0.11, 4, 0.11);
-const RACK_FOOT_GEO = new THREE.BoxGeometry(0.24, 0.03, 0.24);
-const RACK_GUARD_GEO = new THREE.BoxGeometry(0.16, 0.42, 0.16);
-const RACK_TIE_GEO = new THREE.BoxGeometry(0.05, 0.05, 0.98);
-const RACK_DIAG_GEO = new THREE.BoxGeometry(0.045, 0.045, 1.24);
-const RACK_BEAM_GEO = new THREE.BoxGeometry(3.3, 0.11, 1.05);
-const RACK_DECK_GEO = new THREE.BoxGeometry(3.06, 0.025, 0.94);
-const RACK_BRACKET_GEO = new THREE.BoxGeometry(0.1, 0.32, 1.02);
 const RACK_PALLET_GEO = new THREE.BoxGeometry(0.94, 0.075, 0.8);
 const RACK_BOX_GEO = new THREE.BoxGeometry(0.86, 0.48, 0.72);
 const RACK_FEFO_TAG_GEO = new THREE.BoxGeometry(0.24, 0.09, 0.03);
 const RACK_LABEL_GEO = new THREE.BoxGeometry(0.28, 0.16, 0.012);
 
-const RACK_POST_MAT = new THREE.MeshStandardMaterial({ color: '#1e3a5f', metalness: 0.58, roughness: 0.38 });
-const RACK_FOOT_MAT = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.65, roughness: 0.36 });
-const RACK_GUARD_MAT = new THREE.MeshStandardMaterial({ color: '#d99b1e', metalness: 0.25, roughness: 0.45 });
-const RACK_BEAM_MAT = new THREE.MeshStandardMaterial({ color: '#c85a17', metalness: 0.32, roughness: 0.44 });
-const RACK_DECK_MAT = new THREE.MeshStandardMaterial({ color: '#8f9ba6', metalness: 0.52, roughness: 0.42 });
+const RACK_POST_MAT = new THREE.MeshStandardMaterial({ color: '#1e3a5f', metalness: 0.52, roughness: 0.4 });
+const RACK_GUARD_MAT = new THREE.MeshStandardMaterial({ color: '#d99b1e', metalness: 0.22, roughness: 0.46 });
+const RACK_BEAM_MAT = new THREE.MeshStandardMaterial({ color: '#c85a17', metalness: 0.3, roughness: 0.45 });
+const RACK_DECK_MAT = new THREE.MeshStandardMaterial({ color: '#8f9ba6', metalness: 0.48, roughness: 0.44 });
 const RACK_LABEL_MAT = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.6 });
 const FEFO_WARN_MAT = new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.38, emissive: '#c2410c', emissiveIntensity: 0.18 });
 const FEFO_EXPIRED_MAT = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.35, emissive: '#991b1b', emissiveIntensity: 0.28 });
 
-function Rack({
+function buildMergedPart(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(parts, false);
+  parts.forEach(p => p.dispose());
+  return merged;
+}
+
+function makeTranslatedBox(w: number, h: number, d: number, x: number, y: number, z: number, rx = 0) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  if (rx !== 0) g.rotateX(rx);
+  g.translate(x, y, z);
+  return g;
+}
+
+const RACK_MERGED_POSTS_GEO = buildMergedPart([
+  ...[-1.55, 1.55].flatMap(px => [
+    ...[-0.48, 0.48].map(pz => makeTranslatedBox(0.11, 4, 0.11, px, 2, pz)),
+    ...[0.55, 1.7, 2.85, 3.88].map(ty => makeTranslatedBox(0.05, 0.05, 0.98, px, ty, 0)),
+    ...[1.12, 2.28, 3.36].map((dy, di) => makeTranslatedBox(0.045, 0.045, 1.24, px, dy, 0, di % 2 === 0 ? 0.64 : -0.64)),
+  ]),
+  ...[0, 1, 2, 3].flatMap(level =>
+    [-1.48, 1.48].map(px => makeTranslatedBox(0.1, 0.32, 1.02, px, 0.67 + level * 0.86, 0)),
+  ),
+]);
+
+const RACK_MERGED_GUARDS_GEO = buildMergedPart(
+  [-1.55, 1.55].flatMap(px => [-0.48, 0.48].map(pz => makeTranslatedBox(0.16, 0.42, 0.16, px, 0.21, pz))),
+);
+
+const RACK_MERGED_BEAMS_GEO = buildMergedPart(
+  [0, 1, 2, 3].map(level => makeTranslatedBox(3.3, 0.11, 1.05, 0, 0.72 + level * 0.86, 0)),
+);
+
+const RACK_MERGED_DECKS_GEO = buildMergedPart([
+  ...[0, 1, 2, 3].map(level => makeTranslatedBox(3.06, 0.025, 0.94, 0, 0.785 + level * 0.86, 0)),
+  ...[-1.55, 1.55].flatMap(px => [-0.48, 0.48].map(pz => makeTranslatedBox(0.24, 0.03, 0.24, px, 0.015, pz))),
+]);
+
+let sharedRackBoxMats: {
+  cardboard: THREE.MeshStandardMaterial;
+  cardboardDark: THREE.MeshStandardMaterial;
+  blue: THREE.MeshStandardMaterial;
+  white: THREE.MeshStandardMaterial;
+  selected: THREE.MeshStandardMaterial;
+  woodPallet: THREE.MeshStandardMaterial;
+} | null = null;
+
+function getSharedRackBoxMats() {
+  if (sharedRackBoxMats) return sharedRackBoxMats;
+  const kraftTex = getCartonTexture('kraft');
+  const kraftDarkTex = getCartonTexture('kraftDark');
+  const blueTex = getCartonTexture('blue');
+  const whiteTex = getCartonTexture('white');
+  const woodTex = getWoodPalletTexture();
+  sharedRackBoxMats = {
+    cardboard: new THREE.MeshStandardMaterial({ color: '#ffffff', map: kraftTex ?? undefined, roughness: 0.8, metalness: 0.04 }),
+    cardboardDark: new THREE.MeshStandardMaterial({ color: '#ffffff', map: kraftDarkTex ?? undefined, roughness: 0.82, metalness: 0.04 }),
+    blue: new THREE.MeshStandardMaterial({ color: '#ffffff', map: blueTex ?? undefined, roughness: 0.58, metalness: 0.1 }),
+    white: new THREE.MeshStandardMaterial({ color: '#ffffff', map: whiteTex ?? undefined, roughness: 0.65, metalness: 0.06 }),
+    selected: new THREE.MeshStandardMaterial({ color: '#99f6e4', map: kraftTex ?? undefined, roughness: 0.45, metalness: 0.12, emissive: '#0d9488', emissiveIntensity: 0.32 }),
+    woodPallet: new THREE.MeshStandardMaterial({ color: '#ffffff', map: woodTex ?? undefined, roughness: 0.86, metalness: 0.02 }),
+  };
+  return sharedRackBoxMats;
+}
+
+const Rack = memo(function Rack({
   x,
   z,
   items,
   onSelect,
   selectedItemId,
   fefoRiskBySku,
+  castShadows = true,
 }: {
   x: number;
   z: number;
@@ -183,76 +239,53 @@ function Rack({
   onSelect: (item: Inventory) => void;
   selectedItemId?: string;
   fefoRiskBySku?: Record<string, FefoRiskStatus>;
+  castShadows?: boolean;
 }) {
-  const boxMats = useMemo(() => {
-    const kraftTex = getCartonTexture('kraft');
-    const kraftDarkTex = getCartonTexture('kraftDark');
-    const blueTex = getCartonTexture('blue');
-    const whiteTex = getCartonTexture('white');
-    const woodTex = getWoodPalletTexture();
-    return {
-      cardboard: new THREE.MeshStandardMaterial({ color: '#ffffff', map: kraftTex ?? undefined, roughness: 0.8, metalness: 0.04 }),
-      cardboardDark: new THREE.MeshStandardMaterial({ color: '#ffffff', map: kraftDarkTex ?? undefined, roughness: 0.82, metalness: 0.04 }),
-      blue: new THREE.MeshStandardMaterial({ color: '#ffffff', map: blueTex ?? undefined, roughness: 0.58, metalness: 0.1 }),
-      white: new THREE.MeshStandardMaterial({ color: '#ffffff', map: whiteTex ?? undefined, roughness: 0.65, metalness: 0.06 }),
-      selected: new THREE.MeshStandardMaterial({ color: '#99f6e4', map: kraftTex ?? undefined, roughness: 0.45, metalness: 0.12, emissive: '#0d9488', emissiveIntensity: 0.32 }),
-      woodPallet: new THREE.MeshStandardMaterial({ color: '#ffffff', map: woodTex ?? undefined, roughness: 0.86, metalness: 0.02 }),
-    };
-  }, []);
+  const boxMats = useMemo(() => getSharedRackBoxMats(), []);
 
   return <group position={[x, 0, z]}>
-    {[-1.55, 1.55].flatMap(px => [
-      ...[-.48, .48].map(pz => <group key={`post-${px}-${pz}`} position={[px, 0, pz]}>
-        <mesh position={[0, 2, 0]} castShadow receiveShadow geometry={RACK_POST_GEO} material={RACK_POST_MAT}/>
-        <mesh position={[0, 0.015, 0]} receiveShadow geometry={RACK_FOOT_GEO} material={RACK_FOOT_MAT}/>
-        <mesh position={[0, 0.21, 0]} castShadow geometry={RACK_GUARD_GEO} material={RACK_GUARD_MAT}/>
-      </group>),
-      ...[0.55, 1.7, 2.85, 3.88].map(ty => (
-        <mesh key={`tie-${px}-${ty}`} position={[px, ty, 0]} castShadow geometry={RACK_TIE_GEO} material={RACK_POST_MAT}/>
-      )),
-      ...[1.12, 2.28, 3.36].map((dy, di) => (
-        <mesh key={`diag-${px}-${dy}`} position={[px, dy, 0]} rotation={[di % 2 === 0 ? 0.64 : -0.64, 0, 0]} castShadow geometry={RACK_DIAG_GEO} material={RACK_POST_MAT}/>
-      )),
-    ])}
-    {[0, 1, 2, 3].map((level) => <group key={level} position={[0, .72 + level * .86, 0]}>
-      <mesh position={[0, 0, 0]} castShadow receiveShadow geometry={RACK_BEAM_GEO} material={RACK_BEAM_MAT}/>
-      <mesh position={[0, 0.065, 0]} receiveShadow geometry={RACK_DECK_GEO} material={RACK_DECK_MAT}/>
-      {[-1.48, 1.48].map(px => <mesh key={px} position={[px, -.05, 0]} castShadow geometry={RACK_BRACKET_GEO} material={RACK_POST_MAT}/>)}
-      {Array.from({ length: 3 }, (_, slot) => items.length ? items[(level * 3 + slot) % items.length] : null).map((item, i) => {
-        if (!item) return null;
-        const pkg = packagingFor(item.sku.product.name);
-        const variant = (level * 3 + i) % 2;
-        const matKey = item.id === selectedItemId
-          ? 'selected'
-          : pkg === 'cardboard'
-            ? (variant === 0 ? 'cardboard' : 'cardboardDark')
-            : pkg;
-        const sizeScale: [number, number, number] = [
-          variant === 0 ? 1 : 0.95,
-          variant === 0 ? 1 : 0.92,
-          variant === 0 ? 1 : 0.96,
-        ];
-        const risk = fefoRiskBySku?.[item.skuId];
-        return (
-          <group key={`${item.id}-${i}`} position={[-1.08 + i * 1.08, .1, 0]} onClick={(e) => { e.stopPropagation(); onSelect(item); }}>
-            <mesh position={[0, 0.015, 0]} castShadow receiveShadow geometry={RACK_PALLET_GEO} material={boxMats.woodPallet}/>
-            <group position={[0, 0.28 * sizeScale[1], 0]} scale={sizeScale}>
-              <mesh castShadow receiveShadow geometry={RACK_BOX_GEO} material={boxMats[matKey]}/>
-              <mesh position={[0, 0, .366]} geometry={RACK_LABEL_GEO} material={RACK_LABEL_MAT}/>
-              {risk && (
-                <mesh
-                  position={[0.26, 0.16, 0.372]}
-                  geometry={RACK_FEFO_TAG_GEO}
-                  material={risk.severity === 'EXPIRED' ? FEFO_EXPIRED_MAT : FEFO_WARN_MAT}
-                />
-              )}
+    <mesh castShadow={castShadows} receiveShadow geometry={RACK_MERGED_POSTS_GEO} material={RACK_POST_MAT}/>
+    <mesh castShadow={castShadows} geometry={RACK_MERGED_GUARDS_GEO} material={RACK_GUARD_MAT}/>
+    <mesh castShadow={castShadows} receiveShadow geometry={RACK_MERGED_BEAMS_GEO} material={RACK_BEAM_MAT}/>
+    <mesh receiveShadow geometry={RACK_MERGED_DECKS_GEO} material={RACK_DECK_MAT}/>
+    {[0, 1, 2, 3].map((level) => (
+      <group key={level} position={[0, .72 + level * .86, 0]}>
+        {Array.from({ length: 3 }, (_, slot) => items.length ? items[(level * 3 + slot) % items.length] : null).map((item, i) => {
+          if (!item) return null;
+          const pkg = packagingFor(item.sku.product.name);
+          const variant = (level * 3 + i) % 2;
+          const matKey = item.id === selectedItemId
+            ? 'selected'
+            : pkg === 'cardboard'
+              ? (variant === 0 ? 'cardboard' : 'cardboardDark')
+              : pkg;
+          const sizeScale: [number, number, number] = [
+            variant === 0 ? 1 : 0.95,
+            variant === 0 ? 1 : 0.92,
+            variant === 0 ? 1 : 0.96,
+          ];
+          const risk = fefoRiskBySku?.[item.skuId];
+          return (
+            <group key={`${item.id}-${i}`} position={[-1.08 + i * 1.08, .1, 0]} onClick={(e) => { e.stopPropagation(); onSelect(item); }}>
+              <mesh position={[0, 0.015, 0]} castShadow={castShadows} receiveShadow geometry={RACK_PALLET_GEO} material={boxMats.woodPallet}/>
+              <group position={[0, 0.28 * sizeScale[1], 0]} scale={sizeScale}>
+                <mesh castShadow={castShadows} receiveShadow geometry={RACK_BOX_GEO} material={boxMats[matKey]}/>
+                <mesh position={[0, 0, .366]} geometry={RACK_LABEL_GEO} material={RACK_LABEL_MAT}/>
+                {risk && (
+                  <mesh
+                    position={[0.26, 0.16, 0.372]}
+                    geometry={RACK_FEFO_TAG_GEO}
+                    material={risk.severity === 'EXPIRED' ? FEFO_EXPIRED_MAT : FEFO_WARN_MAT}
+                  />
+                )}
+              </group>
             </group>
-          </group>
-        );
-      })}
-    </group>)}
+          );
+        })}
+      </group>
+    ))}
   </group>;
-}
+});
 function speedScale(raw = 1) { return raw === 1.5 ? 1.6 : raw === 2 ? 2.2 : raw; }
 function vehicleSpeedScale(raw = 1) { return raw === 1.5 ? 2.4 : raw === 2 ? 4 : raw; }
 function AccessDoor({ state, alert, phase, speedMultiplier = 1, onSelect, onComplete }: { state: 'OPEN' | 'CLOSED' | 'UNKNOWN'; alert: boolean; phase: AccessPhase; speedMultiplier?: number; onSelect?: () => void; onComplete?: (phase: AccessPhase) => void }) {
@@ -332,9 +365,9 @@ function AccessDoor({ state, alert, phase, speedMultiplier = 1, onSelect, onComp
       <mesh position={[0, 1.28, 0.06]} castShadow><boxGeometry args={[0.52, 0.68, 0.26]}/><meshStandardMaterial color="#1e293b" metalness={0.45} roughness={0.4}/></mesh>
       <mesh position={[0, 1.44, 0.2]}><boxGeometry args={[0.36, 0.18, 0.025]}/><meshStandardMaterial color={checkpoint} emissive={checkpoint} emissiveIntensity={0.65}/></mesh>
       <mesh position={[0, 1.16, 0.2]}><boxGeometry args={[0.3, 0.22, 0.025]}/><meshStandardMaterial color="#e2e8f0" emissive={checkpoint} emissiveIntensity={phase === 'SCANNING' ? 0.5 : 0.12}/></mesh>
-      <Label position={[-0.65, 1.9, 0.22]} size={0.14} bg="#ffffff" border="#0f766e" color="#0f172a">TRẠM ĐỌC RFID</Label>
+      <Label position={[-0.85, 1.72, 0.35]} size={0.14} bg="#ffffff" border="#0f766e" color="#0f172a">TRẠM ĐỌC RFID</Label>
     </group>
-    <Label position={[3.8, 3.92, 0.48]} size={0.18} bg={alert ? '#fff1f2' : '#ffffff'} border={alert ? '#dc2626' : '#0f766e'} color={alert ? '#991b1b' : '#0f172a'}>{alert ? 'CẢNH BÁO · CỬA KHO' : phase === 'OPENING' ? 'ĐANG MỞ · CỬA KHO' : phase === 'CLOSING' ? 'ĐANG ĐÓNG · CỬA KHO' : state === 'OPEN' ? 'CỬA KHO ĐANG MỞ' : 'CỬA KHO ĐANG ĐÓNG'}</Label>
+    <Label position={[3.8, 4.18, 0.72]} size={0.18} bg={alert ? '#fff1f2' : '#ffffff'} border={alert ? '#dc2626' : '#0f766e'} color={alert ? '#991b1b' : '#0f172a'}>{alert ? 'CẢNH BÁO · CỬA KHO' : phase === 'OPENING' ? 'ĐANG MỞ · CỬA KHO' : phase === 'CLOSING' ? 'ĐANG ĐÓNG · CỬA KHO' : state === 'OPEN' ? 'CỬA KHO ĐANG MỞ' : 'CỬA KHO ĐANG ĐÓNG'}</Label>
   </group>;
 }
 function WarehouseEmployee({ phase, doorOpen, employeeName, speedMultiplier = 1, onComplete, targetsRef }: { phase: AccessPhase; doorOpen: boolean; employeeName?: string; speedMultiplier?: number; onComplete?: (phase: AccessPhase) => void; targetsRef?: React.MutableRefObject<SceneTargets> }) {
@@ -627,10 +660,9 @@ function Warehouse({ site, index, onSelectItem, selectedItemId, onSelectZone, se
   const z = -index*28;
   const stocks = site.items;
   const corrugatedTex = useMemo(() => getCorrugatedMetalTexture(8, 2), []);
-  const corrugatedBump = useMemo(() => getCorrugatedBumpTexture(8, 2), []);
   const epoxyFloorTex = useMemo(() => getEpoxyConcreteTexture(4, 4), []);
   const epoxyRoughTex = useMemo(() => getEpoxyRoughnessTexture(4, 4), []);
-  const wallMat = <meshStandardMaterial color="#e6ecef" map={corrugatedTex ?? undefined} bumpMap={corrugatedBump ?? undefined} bumpScale={0.04} roughness={0.54} metalness={0.26} />;
+  const wallMat = <meshStandardMaterial color="#e6ecef" map={corrugatedTex ?? undefined} roughness={0.56} metalness={0.22} />;
   const plinthMat = <meshStandardMaterial color="#374151" roughness={0.82} metalness={0.12} />;
   const fasciaMat = <meshStandardMaterial color={activeSite ? '#0f766e' : '#334155'} roughness={0.42} metalness={0.35} />;
   const effectiveDoorState: 'OPEN' | 'CLOSED' | 'UNKNOWN' =
@@ -648,51 +680,45 @@ function Warehouse({ site, index, onSelectItem, selectedItemId, onSelectZone, se
     <IndoorWarehouseWorker paused={paused}/>
     {/* Precast foundation slab apron + neutral industrial epoxy-coated warehouse floor */}
     <mesh position={[0,-.24,0]} receiveShadow><boxGeometry args={[17.4,.34,14.4]}/><meshStandardMaterial color={activeSite ? '#334155' : '#64748b'} roughness={0.82}/></mesh>
-    <mesh position={[0,-.22,0]} receiveShadow><boxGeometry args={[16.8,.35,13.8]}/><meshPhysicalMaterial color="#c9d2d8" map={epoxyFloorTex ?? undefined} roughnessMap={epoxyRoughTex ?? undefined} roughness={0.36} metalness={0.08} clearcoat={0.28} clearcoatRoughness={0.34}/></mesh>
+    <mesh position={[0,-.22,0]} receiveShadow><boxGeometry args={[16.8,.35,13.8]}/><meshStandardMaterial color="#c9d2d8" map={epoxyFloorTex ?? undefined} roughnessMap={epoxyRoughTex ?? undefined} roughness={0.36} metalness={0.12} envMapIntensity={0.85}/></mesh>
     {/* Subtle non-neon industrial forklift aisle marking along x = -4.7 */}
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-4.7, -0.042, 0.4]} receiveShadow>
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-4.7, -0.038, 0.4]}>
       <planeGeometry args={[2.1, 11.4]} />
-      <meshStandardMaterial color="#64748b" transparent opacity={0.14} roughness={0.5} />
+      <meshStandardMaterial color="#64748b" transparent opacity={0.14} roughness={0.5} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
     </mesh>
     {[-5.75, -3.65].map(ax => (
-      <mesh key={`aisle-line-${ax}`} rotation={[-Math.PI / 2, 0, 0]} position={[ax, -0.038, 0.4]}>
+      <mesh key={`aisle-line-${ax}`} rotation={[-Math.PI / 2, 0, 0]} position={[ax, -0.034, 0.4]}>
         <planeGeometry args={[0.09, 11.4]} />
-        <meshStandardMaterial color="#d99b1e" roughness={0.52} />
+        <meshStandardMaterial color="#d99b1e" roughness={0.52} polygonOffset polygonOffsetFactor={-3} polygonOffsetUnits={-3} />
       </mesh>
     ))}
-    {/* Exterior dock apron safety stripes */}
+    {/* Solid non-flickering exterior dock apron safety strips (3D raised painted curb strips) */}
     {[-6.2, 6.2].map(sx => (
-      <mesh key={`dock-stripe-${sx}`} rotation={[-Math.PI / 2, 0, 0]} position={[sx, -0.04, 10.2]}>
-        <planeGeometry args={[0.14, 6.2]} />
+      <mesh key={`dock-stripe-${sx}`} position={[sx, -0.044, 10.4]} receiveShadow>
+        <boxGeometry args={[0.14, 0.014, 5.8]} />
         <meshStandardMaterial color="#d99b1e" roughness={0.52} />
       </mesh>
     ))}
     {/* Exterior industrial walls + concrete base plinth + corporate fascia */}
-    <mesh position={[0,2.2,-6.8]} castShadow receiveShadow>{/* rear wall */}<boxGeometry args={[17,4.8,.35]}/>{wallMat}</mesh>
+    <mesh position={[0,2.2,-6.8]} castShadow={activeSite} receiveShadow>{/* rear wall */}<boxGeometry args={[17,4.8,.35]}/>{wallMat}</mesh>
     <mesh position={[0,.35,-6.8]} receiveShadow><boxGeometry args={[17.08,.72,.39]}/>{plinthMat}</mesh>
     <mesh position={[0,4.52,-6.8]}><boxGeometry args={[17.12,.26,.41]}/>{fasciaMat}</mesh>
-    <mesh position={[8.3,2.2,0]} castShadow receiveShadow><boxGeometry args={[.35,4.8,13.6]}/>{wallMat}</mesh>
+    <mesh position={[8.3,2.2,0]} castShadow={activeSite} receiveShadow><boxGeometry args={[.35,4.8,13.6]}/>{wallMat}</mesh>
     <mesh position={[8.3,.35,0]} receiveShadow><boxGeometry args={[.39,.72,13.68]}/>{plinthMat}</mesh>
     <mesh position={[8.3,4.52,0]}><boxGeometry args={[.41,.26,13.72]}/>{fasciaMat}</mesh>
-    <mesh position={[-8.3,2.2,0]} castShadow receiveShadow><boxGeometry args={[.35,4.8,13.6]}/>{wallMat}</mesh>
+    <mesh position={[-8.3,2.2,0]} castShadow={activeSite} receiveShadow><boxGeometry args={[.35,4.8,13.6]}/>{wallMat}</mesh>
     <mesh position={[-8.3,.35,0]} receiveShadow><boxGeometry args={[.39,.72,13.68]}/>{plinthMat}</mesh>
     <mesh position={[-8.3,4.52,0]}><boxGeometry args={[.41,.26,13.72]}/>{fasciaMat}</mesh>
     {/* Overhead open steel roof trusses + neutral industrial high-bay LED fixtures */}
     {[-3.6, 0, 3.6].map(tz => <group key={`truss-${tz}`} position={[0,4.56,tz]}>
-      <mesh castShadow><boxGeometry args={[16.5,.12,.14]}/><meshStandardMaterial color="#3b4c5a" metalness={.62} roughness={.38}/></mesh>
+      <mesh><boxGeometry args={[16.5,.12,.14]}/><meshStandardMaterial color="#3b4c5a" metalness={.6} roughness={.4}/></mesh>
       {[-5.5, 0, 5.5].map(tx => <group key={tx} position={[tx,.12,0]}>
-        <mesh><boxGeometry args={[.14,.18,.14]}/><meshStandardMaterial color="#2c3d4a" metalness={.58} roughness={.4}/></mesh>
+        <mesh><boxGeometry args={[.14,.18,.14]}/><meshStandardMaterial color="#2c3d4a" metalness={.55} roughness={.42}/></mesh>
         <mesh position={[0,-.21,0]}><boxGeometry args={[.84,.08,.3]}/><meshStandardMaterial color="#334155" metalness={.5} roughness={.4}/></mesh>
-        <mesh position={[0,-.255,0]}><boxGeometry args={[.76,.02,.22]}/><meshStandardMaterial color="#f8fafc" emissive="#f8fafc" emissiveIntensity={0.65}/></mesh>
+        <mesh position={[0,-.255,0]}><boxGeometry args={[.76,.02,.22]}/><meshBasicMaterial color="#f8fafc"/></mesh>
       </group>)}
     </group>)}
-    {activeSite && (
-      <>
-        <pointLight position={[-2.2, 4.1, -1.2]} color="#f8fafc" intensity={5.2} distance={16} decay={1.8} />
-        <pointLight position={[4.2, 4.1, -1.2]} color="#f8fafc" intensity={5.2} distance={16} decay={1.8} />
-      </>
-    )}
-    {/* Front warehouse portal: side facade columns + overhead rolled-up shutter housing */}
+    {/* Front warehouse portal */}
     {[-7.55,7.55].map(x => <group key={`front-col-${x}`}>
       <mesh position={[x,2.2,6.8]} castShadow receiveShadow><boxGeometry args={[1.85,4.8,.35]}/>{wallMat}</mesh>
       <mesh position={[x,.35,6.8]} receiveShadow><boxGeometry args={[1.89,.72,.39]}/>{plinthMat}</mesh>
@@ -712,7 +738,7 @@ function Warehouse({ site, index, onSelectItem, selectedItemId, onSelectZone, se
       <Text font="/fonts/ibm-plex-sans.ttf" position={[0,-.18,.085]} fontSize={.155} color="#0f766e" anchorX="center" anchorY="middle" maxWidth={5.8}>{`${site.storeName} · ${site.code}`}</Text>
     </Billboard>
     {/* Two dense rack banks leave the west aisle clear for the camera-to-storage forklift route. */}
-    {[-3,.5].map((rackZ,row)=>[-1.8,2.2,6.2].map((rackX,col)=><Rack key={`${row}-${col}`} x={rackX} z={rackZ} items={stocks.slice(row*3+col).concat(stocks.slice(0,row*3+col))} onSelect={onSelectItem} selectedItemId={selectedItemId} fefoRiskBySku={index === 0 ? fefoRiskBySku : undefined}/>))}
+    {[-3,.5].map((rackZ,row)=>[-1.8,2.2,6.2].map((rackX,col)=><Rack key={`${row}-${col}`} x={rackX} z={rackZ} items={stocks.slice(row*3+col).concat(stocks.slice(0,row*3+col))} onSelect={onSelectItem} selectedItemId={selectedItemId} fefoRiskBySku={index === 0 ? fefoRiskBySku : undefined} castShadows={index === 0}/>))}
     {!activeSite&&demoState==='IDLE'&&<ParkedForklift position={[10,0,5.1]}/>}
     <CameraGate x={-6} z={9.2} zone="receiving" selected={selectedZone==='receiving'} active={activeSite&&['WAITING_CONFIRMATION','IOT_CAMERA_SIMULATED','IOT_CAMERA_IN_SIMULATED'].includes(demoState)} onSelect={onSelectZone}/>
     <CameraGate x={6} z={9.2} zone="shipping" selected={selectedZone==='shipping'} active={activeSite&&demoState==='IOT_CAMERA_OUT_SIMULATED'} onSelect={onSelectZone}/>
@@ -730,7 +756,12 @@ function CameraGate({x,z,zone,selected,active,onSelect}:{x:number;z:number;zone:
   const borderHex=receiving?(active?'#0d9488':'#14b8a6'):(active?'#c2410c':'#ea580c');
   const subtitleColor=receiving?'#0f766e':'#c2410c';
   const title=receiving?'NHẬP · ESP32-CAM':'XUẤT · ESP32-CAM';
-  useFrame(({clock})=>{const pulse=(Math.sin(clock.elapsedTime*4)+1)/2;if(led.current){const material=led.current.material as THREE.MeshBasicMaterial;material.color.set(active?(receiving?'#16a34a':'#ea580c'):selected?accent:'#64748b');material.opacity=active?.75+pulse*.25:.9;}if(ring.current){ring.current.scale.setScalar(active?1+pulse*.08:1);const material=ring.current.material as THREE.MeshBasicMaterial;material.color.set(active?accent:selected?accent:'#94a3b8');material.opacity=active?.28+pulse*.18:selected?.4:.12;}});
+  useFrame(({clock})=>{
+    if (!active && !selected) return;
+    const pulse=(Math.sin(clock.elapsedTime*4)+1)/2;
+    if(led.current){const material=led.current.material as THREE.MeshBasicMaterial;material.color.set(active?(receiving?'#16a34a':'#ea580c'):accent);material.opacity=active?.75+pulse*.25:.9;}
+    if(ring.current){ring.current.scale.setScalar(active?1+pulse*.08:1);const material=ring.current.material as THREE.MeshBasicMaterial;material.color.set(accent);material.opacity=active?.28+pulse*.18:.4;}
+  });
   return <group position={[x,0,z]} onClick={()=>onSelect(zone)}>
     <mesh position={[-1.75,1.7,-1.55]} castShadow receiveShadow><boxGeometry args={[.18,3.4,.18]}/><meshStandardMaterial color="#475569" metalness={.62} roughness={.38}/></mesh>
     <mesh position={[-.875,3.4,-1.55]} castShadow><boxGeometry args={[1.9,.14,.14]}/><meshStandardMaterial color="#475569" metalness={.62} roughness={.38}/></mesh>
@@ -747,7 +778,7 @@ function CameraGate({x,z,zone,selected,active,onSelect}:{x:number;z:number;zone:
       <mesh position={[0,0,.68]} castShadow><boxGeometry args={[.1,.1,1.48]}/><meshStandardMaterial color="#475569" metalness={.58} roughness={.38}/></mesh>
       <mesh position={[0,-.18,1.32]} castShadow><boxGeometry args={[.65,.4,.72]}/><meshStandardMaterial color="#e2e8f0" metalness={.22} roughness={.42}/></mesh>
       <mesh position={[0,-.22,1.71]} rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[.17,.17,.16,24]}/><meshStandardMaterial color="#1e293b" metalness={.55} roughness={.35}/></mesh>
-      <mesh position={[0,-.22,1.8]}><circleGeometry args={[.11,24]}/><meshPhysicalMaterial color="#0f172a" roughness={0.1} metalness={0.35} clearcoat={0.9} emissive={active?'#0f766e':'#000000'} emissiveIntensity={0.45}/></mesh>
+      <mesh position={[0,-.22,1.8]}><circleGeometry args={[.11,16]}/><meshStandardMaterial color="#0f172a" roughness={0.18} metalness={0.65} emissive={active?'#0f766e':'#000000'} emissiveIntensity={0.45}/></mesh>
       <mesh position={[0,-.48,-.08]} castShadow><boxGeometry args={[.48,.5,.22]}/><meshStandardMaterial color="#cbd5e1" metalness={.35} roughness={.45}/></mesh>
       <mesh ref={led} position={[.15,-.47,.04]}><sphereGeometry args={[.055,12,10]}/><meshBasicMaterial color="#64748b"/></mesh>
     </group>
@@ -961,23 +992,23 @@ function Campus({ props }: { props: Props }) {
   const yardConcreteTex = useMemo(() => getConcreteYardTexture(14, 24), []);
   const roadAsphaltTex = useMemo(() => getAsphaltTexture(3, 28), []);
   const skyTex = useMemo(() => getSkyDomeTexture(), []);
-  const shadowSize: [number, number] = useMemo(() => (typeof navigator !== 'undefined' && (navigator.hardwareConcurrency ?? 8) <= 4 ? [1024, 1024] : [2048, 2048]), []);
+  const shadowSize: [number, number] = [1024, 1024];
   return <>
-    <color attach="background" args={['#dbe5ee']}/><fog attach="fog" args={['#dbe5ee',92,230]}/>
+    <color attach="background" args={['#dbe5ee']}/><fog attach="fog" args={['#dbe5ee',92,225]}/>
     <mesh position={[0, 0, -15]}>
-      <sphereGeometry args={[245, 16, 12]} />
+      <sphereGeometry args={[240, 14, 10]} />
       <meshBasicMaterial map={skyTex ?? undefined} color="#ffffff" side={THREE.BackSide} fog={false} />
     </mesh>
-    <Environment resolution={128} frames={1}>
+    <Environment resolution={64} frames={1}>
       <Lightformer form="rect" intensity={1.7} position={[0, 14, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[32, 32, 1]} color="#f8fafc" />
       <Lightformer form="circle" intensity={2.2} position={[-22, 18, 16]} scale={8} color="#fff7ed" />
       <Lightformer form="rect" intensity={0.95} position={[22, 8, -14]} rotation={[0, -Math.PI / 2, 0]} scale={[26, 10, 1]} color="#e2e8f0" />
       <Lightformer form="rect" intensity={0.55} position={[0, -6, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[42, 42, 1]} color="#94a3b8" />
     </Environment>
-    <hemisphereLight args={['#eef5fc','#6b7785',.62]}/><ambientLight intensity={.22}/>
-    <directionalLight position={[-24,36,20]} color="#fff8ee" intensity={2.15} castShadow shadow-mapSize={shadowSize} shadow-bias={-.00035} shadow-camera-left={-36} shadow-camera-right={36} shadow-camera-top={36} shadow-camera-bottom={-56} shadow-normalBias={.025}/>
-    <directionalLight position={[24,16,-20]} color="#dbeafe" intensity={.42}/>
-    <ContactShadows position={[0, -0.04, 0]} opacity={0.36} scale={34} blur={1.8} far={4.5} resolution={512} frames={1} color="#0f172a" />
+    <hemisphereLight args={['#eef5fc','#6b7785',.68]}/><ambientLight intensity={.24}/>
+    <directionalLight position={[-24,36,20]} color="#fff8ee" intensity={2.15} castShadow shadow-mapSize={shadowSize} shadow-bias={-.00035} shadow-camera-left={-22} shadow-camera-right={22} shadow-camera-top={20} shadow-camera-bottom={-26} shadow-normalBias={.025}/>
+    <directionalLight position={[24,16,-20]} color="#dbeafe" intensity={.45}/>
+    <ContactShadows position={[0, -0.04, 0]} opacity={0.34} scale={34} blur={1.6} far={4.5} resolution={256} frames={1} color="#0f172a" />
     <mesh rotation={[-Math.PI/2,0,0]} position={[0,-.055,-15]} receiveShadow><planeGeometry args={[64,104]}/><meshStandardMaterial color="#c8d2d8" map={yardConcreteTex ?? undefined} roughness={.84} metalness={0.04}/></mesh>
     {/* marked two-way truck road and yard apron */}
     <mesh rotation={[-Math.PI/2,0,0]} position={[ROAD_CENTER_X,-.045,ROAD_CENTER_Z]} receiveShadow><planeGeometry args={[ROAD_WIDTH,ROAD_LENGTH]}/><meshStandardMaterial color="#334155" map={roadAsphaltTex ?? undefined} roughness={.86}/></mesh>
@@ -1000,9 +1031,9 @@ function Campus({ props }: { props: Props }) {
   </>;
 }
 
-export function WarehouseTwinScene(props: Props) {
-  return <Canvas shadows={{ type: THREE.PCFSoftShadowMap }} dpr={[1, 1.75]} camera={{position:props.campusWarehouses.length > 1 ? [34,36,22] : [26,24,32],fov:42,near:.1,far:340}} gl={{antialias:true,alpha:false,powerPreference:'high-performance',toneMapping:THREE.ACESFilmicToneMapping,toneMappingExposure:0.96}}>
+export const WarehouseTwinScene = memo(function WarehouseTwinScene(props: Props) {
+  return <Canvas shadows={{ type: THREE.PCFSoftShadowMap }} dpr={[1, 1.25]} camera={{position:props.campusWarehouses.length > 1 ? [34,36,22] : [26,24,32],fov:42,near:1.2,far:240}} gl={{antialias:true,alpha:false,powerPreference:'high-performance',toneMapping:THREE.ACESFilmicToneMapping,toneMappingExposure:0.96}}>
     <color attach="background" args={['#dbe5ee']}/>
     <Suspense fallback={null}><Campus props={props}/></Suspense>
   </Canvas>;
-}
+});
