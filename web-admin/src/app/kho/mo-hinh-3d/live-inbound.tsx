@@ -592,6 +592,18 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
     () => [...fefoRisks].sort((a, b) => Number(b.warehouseId === warehouseId) - Number(a.warehouseId === warehouseId) || a.daysRemaining - b.daysRemaining),
     [fefoRisks, warehouseId],
   );
+  const fefoRiskBySku = useMemo(() => {
+    const map: Record<string, { severity: 'EXPIRED' | 'WARNING'; daysRemaining: number }> = {};
+    for (const r of fefoRisks) {
+      if (r.warehouseId !== warehouseId) continue;
+      const severity = r.daysRemaining <= 0 ? 'EXPIRED' : 'WARNING';
+      const existing = map[r.skuId];
+      if (!existing || r.daysRemaining < existing.daysRemaining) {
+        map[r.skuId] = { severity, daysRemaining: r.daysRemaining };
+      }
+    }
+    return map;
+  }, [fefoRisks, warehouseId]);
   const selectedExistingTransfer = realTransfers.find(t => t.id === selectedExistingTransferId) ?? null;
   const startTransferDemo = async () => {
     setTransferError('');
@@ -1081,7 +1093,7 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
               .sort((a, b) => Number(b.id === destId && flow === 'transfer') - Number(a.id === destId && flow === 'transfer')).slice(0, 2)]
               .map(w => ({ id: w.id, name: w.name, code: w.code, storeName: w.store.name,
                 items: w.id === warehouse.id ? stocked : flow === 'transfer' && w.id === destId ? destItems.filter(i => i.onHand > 0) : campusStock[w.id] ?? [] }))}
-            transferMode={flow === 'transfer'} items={stocked.slice(0, 9)} selectedItem={selected} onSelectItem={setSelected} selectedZone={zone} onSelectZone={setZone} demoState={motion} demoPaused={paused}
+            transferMode={flow === 'transfer'} items={stocked.slice(0, 9)} selectedItem={selected} onSelectItem={setSelected} selectedZone={zone} onSelectZone={setZone} demoState={motion} demoPaused={paused} fefoRiskBySku={fefoRiskBySku}
             demoProduct={flow === 'transfer' ? ((activeTransfer?.items[0]?.sku.product ? { ...activeTransfer.items[0].sku.product, code: activeTransfer.code } : null) ?? (transferItem ? { ...transferItem.sku.product, code: transferItem.sku.code } : null)) : (prepared?.product ? { ...prepared.product, code: prepared.tagId } : null) ?? movingStock?.sku.product ?? (movingEvent?.mappedSku ? { ...movingEvent.mappedSku.product, code: movingEvent.mappedSku.code } : null)}
             demoInventory={flow === 'transfer' ? transferItem : movingStock} speedMultiplier={speedMultiplier}/>}
           <div className="live-scene-status" aria-live="polite">
@@ -1101,7 +1113,25 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
             </div>
           </div>
           {doorInspector && <aside className="wde-door-inspector"><header><strong>{access.door?.name ?? 'Cửa kho chính'}</strong><button type="button" className="li-ghost" onClick={() => setDoorInspector(false)} aria-label="Đóng chi tiết cửa">×</button></header><dl><dt>Kho</dt><dd>{warehouse?.name ?? '—'}</dd><dt>Door ID</dt><dd>{access.door?.code ?? '—'}</dd><dt>Reed Switch</dt><dd>{access.door?.state ?? 'UNKNOWN'}</dd><dt>Trạng thái</dt><dd>{access.activeAlerts.length ? 'WARNING' : access.door?.state ?? 'Chưa đăng ký'}</dd><dt>ESP32</dt><dd>{access.device?.online ? 'ONLINE' : 'OFFLINE'}</dd><dt>Thẻ gần nhất</dt><dd>{access.lastAccess?.employee?.name ?? '—'}</dd><dt>Sự kiện gần nhất</dt><dd>{access.monitor.events[0]?.eventType ?? '—'}</dd></dl></aside>}
-          {selected && <div className="li-selected"><ProductImage src={selected.sku.product.imageUrl} name={selected.sku.product.name} size="sm"/><div><strong>{selected.sku.product.name}</strong><small>Tồn tại kho: {selected.onHand} {selected.sku.product.unit}. Kệ chỉ minh họa, chưa có dữ liệu vị trí thực.</small></div><button type="button" className="li-close" aria-label="Bỏ chọn" onClick={() => setSelected(null)}>×</button></div>}
+          {selected && (
+            <div className="li-selected">
+              <ProductImage src={selected.sku.product.imageUrl} name={selected.sku.product.name} size="sm" />
+              <div>
+                <strong>{selected.sku.product.name}</strong>
+                <small>
+                  Tồn tại kho: {selected.onHand} {selected.sku.product.unit}. Kệ minh họa · tồn thực theo kho.
+                </small>
+                {fefoRiskBySku[selected.skuId] && (
+                  <small style={{ color: fefoRiskBySku[selected.skuId]!.severity === 'EXPIRED' ? '#dc2626' : '#d97706', fontWeight: 700, marginTop: 2 }}>
+                    {fefoRiskBySku[selected.skuId]!.severity === 'EXPIRED'
+                      ? 'Cảnh báo FEFO: Có lô đã hết hạn sử dụng'
+                      : `Cảnh báo FEFO: Có lô cận hạn (${fefoRiskBySku[selected.skuId]!.daysRemaining} ngày)`}
+                  </small>
+                )}
+              </div>
+              <button type="button" className="li-close" aria-label="Bỏ chọn" onClick={() => setSelected(null)}>×</button>
+            </div>
+          )}
           <div className="li-legend"><span><i className="rx" />Cổng nhận</span><span><i className="tx" />Cổng xuất</span><span>Kệ minh họa · tồn theo kho/SKU từ backend</span><span>Kéo để xoay · cuộn để zoom · bấm thùng để xem</span></div>
         </div>
             <WarehouseCardStaffModal

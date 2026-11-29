@@ -17,10 +17,12 @@ const LOCAL_WIFI_BRIDGE = 'http://127.0.0.1:4099';
 export function CameraPreview({
   onFrameBytes: _onFrameBytes,
   compact = false,
+  scanShape = 'qr',
 }: {
   onFrameBytes?: (bytes: Uint8Array) => void;
   onCodeDetected?: (code: string) => void;
   compact?: boolean;
+  scanShape?: 'qr' | 'barcode';
 } = {}) {
   const [address, setAddress] = useState('');
   const [status, setStatus] = useState<CameraState>('connecting');
@@ -179,7 +181,10 @@ export function CameraPreview({
             }}
           />
         )}
-        <span className="li-camera-target" aria-hidden="true" />
+        <span
+          className={`li-camera-target ${scanShape === 'barcode' ? 'is-barcode' : 'is-qr'}`}
+          aria-hidden="true"
+        />
         {status !== 'connected' && (
           <span className="li-camera-placeholder">
             <i className="li-camera-spinner" />

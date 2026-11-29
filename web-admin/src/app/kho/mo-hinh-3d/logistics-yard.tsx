@@ -154,7 +154,7 @@ export function LogisticsYard() {
       place(createCharger(), 12.5, z + 7, 0.8, -Math.PI / 2);
     });
     [[26.5, -25], [26.5, -7], [-26.5, -43], [-26.5, -7]].forEach(([x, z], i) => {
-      place(createContainer({ color: i % 2 ? 0x65cfc7 : 0x567886, label: 'FRESHMART', length: 6.1 }), x, z, 0.95, Math.PI / 2);
+      place(createContainer({ color: i % 2 ? 0x1e5f5b : 0x3b515e, label: 'FRESHMART', length: 6.1 }), x, z, 0.95, Math.PI / 2);
     });
     place(createGuardBooth({ barrier: false }), -13.7, 15, 0.75);
     const perimeter = createFence(78, { height: 1.8 });

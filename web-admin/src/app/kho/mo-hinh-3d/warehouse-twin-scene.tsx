@@ -2,7 +2,7 @@
 
 import { Fragment, Suspense, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Billboard, Environment, Lightformer, MapControls, Text } from '@react-three/drei';
+import { Billboard, ContactShadows, Environment, Lightformer, MapControls, Text } from '@react-three/drei';
 import * as THREE from 'three';
 import type { Inventory } from '../../../lib/inventory-api';
 import {
@@ -22,9 +22,14 @@ import { WarehouseDetails } from './warehouse-details';
 import { SurroundingWorld } from './surrounding-world';
 import {
   getAsphaltTexture,
+  getCartonTexture,
   getConcreteYardTexture,
+  getCorrugatedBumpTexture,
   getCorrugatedMetalTexture,
+  getEpoxyConcreteTexture,
+  getEpoxyRoughnessTexture,
   getSkyDomeTexture,
+  getWoodPalletTexture,
 } from './procedural-textures';
 import type { AccessPhase } from './warehouse-door-experience';
 
@@ -36,6 +41,7 @@ type SceneTargets = {
 };
 
 export type DemoState = 'IDLE' | 'TRUCK_APPROACHING' | 'TRUCK_DOCKING' | 'DOCKED' | 'TRUCK_UNLOADING' | 'WORKER_APPROACHING' | 'FORKLIFT_TO_TRUCK' | 'PALLET_UNLOADING' | 'IOT_CAMERA_SIMULATED' | 'WAITING_CONFIRMATION' | 'GOODS_RECEIVED' | 'MOVE_TO_STORAGE' | 'STORED' | 'TRANSFER_PREPARING' | 'FORKLIFT_PICKUP' | 'MOVE_TO_OUTBOUND' | 'IOT_CAMERA_OUT_SIMULATED' | 'FORKLIFT_DELIVER_TO_TRUCK' | 'TRANSFER_LOADING_TRUCK' | 'WAITING_DISPATCH_CONFIRM' | 'DISPATCHED' | 'IN_TRANSIT' | 'DESTINATION_ARRIVAL' | 'DESTINATION_PALLET_PICKUP' | 'IOT_CAMERA_IN_SIMULATED' | 'WAITING_RECEIVE_CONFIRM' | 'RECEIVED' | 'COMPLETE';
+export type FefoRiskStatus = { severity: 'EXPIRED' | 'WARNING'; daysRemaining: number };
 type Site = { id: string; name: string; code: string; storeName: string; items: Inventory[] };
 type Props = {
   demoRunId: number; onMotionComplete: (state: DemoState) => void; warehouseName: string;
@@ -43,6 +49,7 @@ type Props = {
   selectedItem: Inventory | null; onSelectItem: (item: Inventory) => void; selectedZone: string;
   onSelectZone: (zone: string) => void; demoState: DemoState; demoPaused: boolean;
   demoProduct: { code: string; name: string; unit: string } | null; demoInventory?: Inventory;
+  fefoRiskBySku?: Record<string, FefoRiskStatus>;
   accessDoorState?: 'OPEN' | 'CLOSED' | 'UNKNOWN'; accessAlert?: boolean;
   accessFocus?: boolean; onAccessMotionComplete?: (phase: AccessPhase) => void; accessEmployeePhase?: AccessPhase; accessEmployeeName?: string; onSelectDoor?: () => void;
   speedMultiplier?: number;
@@ -121,13 +128,13 @@ function sampleRoute(points: [number, number][], progress: number, corner = .4) 
   return { x: p.x, z: p.z, dx: chord.x, dz: chord.z };
 }
 
-function Label({ children, position, color = '#ffffff', bg = '#0f172a', border = '#14b8a6', size = .22 }: { children: string; position: [number,number,number]; color?: string; bg?: string; border?: string; size?: number }) {
-  const padX = Math.max(1.5, Math.min(5.6, children.length * size * 0.56 + 0.45));
+function Label({ children, position, color = '#0f172a', bg = '#ffffff', border = '#0f766e', size = .22 }: { children: string; position: [number,number,number]; color?: string; bg?: string; border?: string; size?: number }) {
+  const padX = Math.max(1.5, Math.min(5.6, children.length * size * 0.56 + 0.52));
   const padY = size * 1.95;
   return (
     <Billboard position={position}>
       <mesh position={[0, 0, -0.02]}>
-        <planeGeometry args={[padX + 0.08, padY + 0.07]} />
+        <planeGeometry args={[padX + 0.09, padY + 0.08]} />
         <meshBasicMaterial color={border} toneMapped={false} />
       </mesh>
       <mesh position={[0, 0, -0.01]}>
@@ -141,31 +148,108 @@ function Label({ children, position, color = '#ffffff', bg = '#0f172a', border =
   );
 }
 const RACK_POST_GEO = new THREE.BoxGeometry(0.11, 4, 0.11);
+const RACK_FOOT_GEO = new THREE.BoxGeometry(0.24, 0.03, 0.24);
+const RACK_GUARD_GEO = new THREE.BoxGeometry(0.16, 0.42, 0.16);
+const RACK_TIE_GEO = new THREE.BoxGeometry(0.05, 0.05, 0.98);
+const RACK_DIAG_GEO = new THREE.BoxGeometry(0.045, 0.045, 1.24);
 const RACK_BEAM_GEO = new THREE.BoxGeometry(3.3, 0.11, 1.05);
+const RACK_DECK_GEO = new THREE.BoxGeometry(3.06, 0.025, 0.94);
 const RACK_BRACKET_GEO = new THREE.BoxGeometry(0.1, 0.32, 1.02);
-const RACK_BOX_GEO = new THREE.BoxGeometry(0.86, 0.47, 0.72);
-const RACK_LABEL_GEO = new THREE.BoxGeometry(0.32, 0.18, 0.012);
+const RACK_PALLET_GEO = new THREE.BoxGeometry(0.94, 0.075, 0.8);
+const RACK_BOX_GEO = new THREE.BoxGeometry(0.86, 0.48, 0.72);
+const RACK_FEFO_TAG_GEO = new THREE.BoxGeometry(0.24, 0.09, 0.03);
+const RACK_LABEL_GEO = new THREE.BoxGeometry(0.28, 0.16, 0.012);
 
-const RACK_POST_MAT = new THREE.MeshStandardMaterial({ color: '#1e3a8a', metalness: 0.42, roughness: 0.38 });
-const RACK_BEAM_MAT = new THREE.MeshStandardMaterial({ color: '#f97316', metalness: 0.22, roughness: 0.42 });
-const RACK_LABEL_MAT = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-const RACK_BOX_MATS = {
-  blue: new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.65, metalness: 0.08 }),
-  white: new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.72 }),
-  cardboard: new THREE.MeshStandardMaterial({ color: '#d4a373', roughness: 0.74 }),
-  selected: new THREE.MeshStandardMaterial({ color: '#2dd4bf', roughness: 0.45, emissive: '#0d9488', emissiveIntensity: 0.45 }),
-};
+const RACK_POST_MAT = new THREE.MeshStandardMaterial({ color: '#1e3a5f', metalness: 0.58, roughness: 0.38 });
+const RACK_FOOT_MAT = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.65, roughness: 0.36 });
+const RACK_GUARD_MAT = new THREE.MeshStandardMaterial({ color: '#d99b1e', metalness: 0.25, roughness: 0.45 });
+const RACK_BEAM_MAT = new THREE.MeshStandardMaterial({ color: '#c85a17', metalness: 0.32, roughness: 0.44 });
+const RACK_DECK_MAT = new THREE.MeshStandardMaterial({ color: '#8f9ba6', metalness: 0.52, roughness: 0.42 });
+const RACK_LABEL_MAT = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.6 });
+const FEFO_WARN_MAT = new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.38, emissive: '#c2410c', emissiveIntensity: 0.18 });
+const FEFO_EXPIRED_MAT = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.35, emissive: '#991b1b', emissiveIntensity: 0.28 });
 
-function Rack({ x, z, items, onSelect, selectedItemId }: { x: number; z: number; items: Inventory[]; onSelect: (item: Inventory) => void; selectedItemId?: string }) {
-  return <group position={[x,0,z]}>
-    {[-1.55,1.55].flatMap(px=>[-.48,.48].map(pz=><mesh key={`${px}-${pz}`} position={[px,2,pz]} geometry={RACK_POST_GEO} material={RACK_POST_MAT}/>))}
-    {[0,1,2,3].map((level) => <group key={level} position={[0,.72+level*.86,0]}>
-      <mesh position={[0,0,0]} geometry={RACK_BEAM_GEO} material={RACK_BEAM_MAT}/>
-      {[-1.48,1.48].map(px=><mesh key={px} position={[px,-.05,0]} geometry={RACK_BRACKET_GEO} material={RACK_POST_MAT}/>)}
-      {Array.from({length:3},(_,slot)=>items.length ? items[(level*3+slot)%items.length] : null).map((item,i)=>item&&<group key={`${item.id}-${i}`} position={[-1.08+i*1.08,.26,0]} onClick={(e)=>{e.stopPropagation();onSelect(item)}}>
-        <mesh geometry={RACK_BOX_GEO} material={item.id===selectedItemId ? RACK_BOX_MATS.selected : RACK_BOX_MATS[packagingFor(item.sku.product.name)]}/>
-        <mesh position={[0,0,.366]} geometry={RACK_LABEL_GEO} material={RACK_LABEL_MAT}/>
-      </group>)}
+function Rack({
+  x,
+  z,
+  items,
+  onSelect,
+  selectedItemId,
+  fefoRiskBySku,
+}: {
+  x: number;
+  z: number;
+  items: Inventory[];
+  onSelect: (item: Inventory) => void;
+  selectedItemId?: string;
+  fefoRiskBySku?: Record<string, FefoRiskStatus>;
+}) {
+  const boxMats = useMemo(() => {
+    const kraftTex = getCartonTexture('kraft');
+    const kraftDarkTex = getCartonTexture('kraftDark');
+    const blueTex = getCartonTexture('blue');
+    const whiteTex = getCartonTexture('white');
+    const woodTex = getWoodPalletTexture();
+    return {
+      cardboard: new THREE.MeshStandardMaterial({ color: '#ffffff', map: kraftTex ?? undefined, roughness: 0.8, metalness: 0.04 }),
+      cardboardDark: new THREE.MeshStandardMaterial({ color: '#ffffff', map: kraftDarkTex ?? undefined, roughness: 0.82, metalness: 0.04 }),
+      blue: new THREE.MeshStandardMaterial({ color: '#ffffff', map: blueTex ?? undefined, roughness: 0.58, metalness: 0.1 }),
+      white: new THREE.MeshStandardMaterial({ color: '#ffffff', map: whiteTex ?? undefined, roughness: 0.65, metalness: 0.06 }),
+      selected: new THREE.MeshStandardMaterial({ color: '#99f6e4', map: kraftTex ?? undefined, roughness: 0.45, metalness: 0.12, emissive: '#0d9488', emissiveIntensity: 0.32 }),
+      woodPallet: new THREE.MeshStandardMaterial({ color: '#ffffff', map: woodTex ?? undefined, roughness: 0.86, metalness: 0.02 }),
+    };
+  }, []);
+
+  return <group position={[x, 0, z]}>
+    {[-1.55, 1.55].flatMap(px => [
+      ...[-.48, .48].map(pz => <group key={`post-${px}-${pz}`} position={[px, 0, pz]}>
+        <mesh position={[0, 2, 0]} castShadow receiveShadow geometry={RACK_POST_GEO} material={RACK_POST_MAT}/>
+        <mesh position={[0, 0.015, 0]} receiveShadow geometry={RACK_FOOT_GEO} material={RACK_FOOT_MAT}/>
+        <mesh position={[0, 0.21, 0]} castShadow geometry={RACK_GUARD_GEO} material={RACK_GUARD_MAT}/>
+      </group>),
+      ...[0.55, 1.7, 2.85, 3.88].map(ty => (
+        <mesh key={`tie-${px}-${ty}`} position={[px, ty, 0]} castShadow geometry={RACK_TIE_GEO} material={RACK_POST_MAT}/>
+      )),
+      ...[1.12, 2.28, 3.36].map((dy, di) => (
+        <mesh key={`diag-${px}-${dy}`} position={[px, dy, 0]} rotation={[di % 2 === 0 ? 0.64 : -0.64, 0, 0]} castShadow geometry={RACK_DIAG_GEO} material={RACK_POST_MAT}/>
+      )),
+    ])}
+    {[0, 1, 2, 3].map((level) => <group key={level} position={[0, .72 + level * .86, 0]}>
+      <mesh position={[0, 0, 0]} castShadow receiveShadow geometry={RACK_BEAM_GEO} material={RACK_BEAM_MAT}/>
+      <mesh position={[0, 0.065, 0]} receiveShadow geometry={RACK_DECK_GEO} material={RACK_DECK_MAT}/>
+      {[-1.48, 1.48].map(px => <mesh key={px} position={[px, -.05, 0]} castShadow geometry={RACK_BRACKET_GEO} material={RACK_POST_MAT}/>)}
+      {Array.from({ length: 3 }, (_, slot) => items.length ? items[(level * 3 + slot) % items.length] : null).map((item, i) => {
+        if (!item) return null;
+        const pkg = packagingFor(item.sku.product.name);
+        const variant = (level * 3 + i) % 2;
+        const matKey = item.id === selectedItemId
+          ? 'selected'
+          : pkg === 'cardboard'
+            ? (variant === 0 ? 'cardboard' : 'cardboardDark')
+            : pkg;
+        const sizeScale: [number, number, number] = [
+          variant === 0 ? 1 : 0.95,
+          variant === 0 ? 1 : 0.92,
+          variant === 0 ? 1 : 0.96,
+        ];
+        const risk = fefoRiskBySku?.[item.skuId];
+        return (
+          <group key={`${item.id}-${i}`} position={[-1.08 + i * 1.08, .1, 0]} onClick={(e) => { e.stopPropagation(); onSelect(item); }}>
+            <mesh position={[0, 0.015, 0]} castShadow receiveShadow geometry={RACK_PALLET_GEO} material={boxMats.woodPallet}/>
+            <group position={[0, 0.28 * sizeScale[1], 0]} scale={sizeScale}>
+              <mesh castShadow receiveShadow geometry={RACK_BOX_GEO} material={boxMats[matKey]}/>
+              <mesh position={[0, 0, .366]} geometry={RACK_LABEL_GEO} material={RACK_LABEL_MAT}/>
+              {risk && (
+                <mesh
+                  position={[0.26, 0.16, 0.372]}
+                  geometry={RACK_FEFO_TAG_GEO}
+                  material={risk.severity === 'EXPIRED' ? FEFO_EXPIRED_MAT : FEFO_WARN_MAT}
+                />
+              )}
+            </group>
+          </group>
+        );
+      })}
     </group>)}
   </group>;
 }
@@ -199,54 +283,58 @@ function AccessDoor({ state, alert, phase, speedMultiplier = 1, onSelect, onComp
       reported.current = phase; onComplete?.(phase);
     }
   });
-  const checkpoint = alert ? '#e4534c' : phase === 'SCANNING' || phase === 'VERIFYING' ? '#efba45' : ['GRANTED','OPENING','ENTERING','WAITING_CLOSE','WAITING_ALERT'].includes(phase) || state === 'OPEN' ? '#28b780' : '#0d9488';
+  const checkpoint = alert ? '#dc2626' : phase === 'SCANNING' || phase === 'VERIFYING' ? '#d97706' : ['GRANTED','OPENING','ENTERING','WAITING_CLOSE','WAITING_ALERT'].includes(phase) || state === 'OPEN' ? '#16a34a' : '#64748b';
   const slatCount = 7;
   return <group position={[0, 0, 6.82]} onClick={event => { event.stopPropagation(); onSelect?.(); }} onPointerOver={() => { document.body.style.cursor = 'pointer'; }} onPointerOut={() => { document.body.style.cursor = ''; }}>
-    {/* Heavy-duty vertical side guide tracks for the front roller shutter */}
-    {[-6.46, 6.46].map(x => <mesh key={`guide-${x}`} position={[x, 1.82, 0.08]} castShadow><boxGeometry args={[0.18, 3.64, 0.28]}/><meshStandardMaterial color={alert ? '#b84e46' : '#243f4b'} roughness={0.5} metalness={0.35}/></mesh>)}
-    {/* Overhead roller drum inside the front portal header */}
-    <mesh ref={drum} position={[0, 3.66, 0.06]} rotation={[0, 0, Math.PI / 2]}><cylinderGeometry args={[0.16, 0.16, 12.76, 12]}/><meshStandardMaterial color="#47626e" metalness={0.55} roughness={0.38}/></mesh>
-    {/* Glowing LED status strip across the front portal header */}
-    <mesh position={[0, 3.88, 0.26]}><boxGeometry args={[12.8, 0.1, 0.04]}/><meshBasicMaterial color={checkpoint}/></mesh>
-    {/* Reed Switch magnetic door sensor mounted at top-left of the roller frame */}
-    <mesh position={[-5.95, 3.5, 0.25]}><boxGeometry args={[0.38, 0.11, 0.1]}/><meshStandardMaterial color={state === 'OPEN' ? '#efba45' : '#28b780'} emissive={state === 'OPEN' ? '#efba45' : '#28b780'} emissiveIntensity={0.55}/></mesh>
-    {/* Safety yellow-black threshold line across the front entrance */}
-    <mesh position={[0, 0.014, 0.18]} rotation={[-Math.PI / 2, 0, 0]}><planeGeometry args={[12.76, 0.42]}/><meshBasicMaterial color={alert ? '#e4534c' : '#f59e0b'} transparent opacity={0.65}/></mesh>
-    {/* Motorised vertical roller-shutter curtain anchored at top header (y = 3.62) */}
+    {/* Heavy-duty vertical side guide tracks + anchor brackets for front roller shutter */}
+    {[-6.46, 6.46].map(x => <group key={`guide-${x}`}>
+      <mesh position={[x, 1.82, 0.08]} castShadow receiveShadow><boxGeometry args={[0.18, 3.64, 0.28]}/><meshStandardMaterial color={alert ? '#991b1b' : '#2b3b47'} roughness={0.44} metalness={0.55}/></mesh>
+      {[0.7, 1.85, 3.0].map(hy => (
+        <mesh key={`hinge-${hy}`} position={[x, hy, 0.23]} castShadow><boxGeometry args={[0.24, 0.1, 0.06]}/><meshStandardMaterial color="#475569" metalness={0.68} roughness={0.35}/></mesh>
+      ))}
+    </group>)}
+    {/* Overhead roller drum inside front portal header */}
+    <mesh ref={drum} position={[0, 3.66, 0.06]} rotation={[0, 0, Math.PI / 2]}><cylinderGeometry args={[0.16, 0.16, 12.76, 16]}/><meshStandardMaterial color="#475569" metalness={0.65} roughness={0.34}/></mesh>
+    {/* Compact industrial status beacon on header (green = authorized/open, red = alert, neutral steel = idle) */}
+    <mesh position={[-5.95, 3.88, 0.28]}><sphereGeometry args={[0.09, 12, 10]}/><meshStandardMaterial color={checkpoint} emissive={checkpoint} emissiveIntensity={alert || state === 'OPEN' || phase !== 'IDLE' ? 0.9 : 0.2}/></mesh>
+    <mesh position={[0, 3.86, 0.25]}><boxGeometry args={[12.8, 0.07, 0.03]}/><meshStandardMaterial color="#334155" metalness={0.5} roughness={0.4}/></mesh>
+    {/* Reed Switch magnetic door sensor mounted at top-left of roller frame */}
+    <mesh position={[-5.95, 3.5, 0.25]}><boxGeometry args={[0.38, 0.11, 0.1]}/><meshStandardMaterial color={state === 'OPEN' ? '#eab308' : '#16a34a'} emissive={state === 'OPEN' ? '#eab308' : '#16a34a'} emissiveIntensity={0.4}/></mesh>
+    {/* Safety yellow threshold strip across front entrance */}
+    <mesh position={[0, 0.014, 0.18]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow><planeGeometry args={[12.76, 0.42]}/><meshStandardMaterial color={alert ? '#dc2626' : '#d99b1e'} roughness={0.58} transparent opacity={0.78}/></mesh>
+    {/* Motorised galvanized steel roller-shutter curtain */}
     <group ref={curtain} position={[0, 3.62, 0.06]}>
-      {/* Main metallic backing sheet */}
       <mesh position={[0, -1.81, 0]} castShadow receiveShadow>
         <boxGeometry args={[12.76, 3.58, 0.09]}/>
-        <meshStandardMaterial color={alert ? '#d9776c' : '#8fa6b2'} roughness={0.46} metalness={0.42}/>
+        <meshStandardMaterial color={alert ? '#c79a96' : '#8c99a3'} roughness={0.4} metalness={0.58}/>
       </mesh>
-      {/* Horizontal ribbed industrial roller slats */}
       {Array.from({ length: slatCount }, (_, i) => {
         const y = -0.26 - i * (3.1 / slatCount);
-        return <mesh key={`slat-${i}`} position={[0, y, 0]}>
+        return <mesh key={`slat-${i}`} position={[0, y, 0]} castShadow>
           <boxGeometry args={[12.72, 0.22, 0.13]}/>
-          <meshStandardMaterial color={alert ? '#c85a4f' : i % 2 === 0 ? '#b8c9d1' : '#9fb4be'} roughness={0.42} metalness={0.48}/>
+          <meshStandardMaterial color={alert ? '#b87f7a' : i % 2 === 0 ? '#a9b6c0' : '#96a4af'} roughness={0.38} metalness={0.62}/>
         </mesh>;
       })}
-      {/* Glazed vision strip across eye level */}
+      {/* Glazed polycarbonate vision strip */}
       <mesh position={[0, -1.48, 0]}>
         <boxGeometry args={[11.2, 0.28, 0.15]}/>
-        <meshStandardMaterial color="#d8f5f1" transparent opacity={0.78} emissive="#38bdf8" emissiveIntensity={0.12}/>
+        <meshPhysicalMaterial color="#cbd5e1" transparent opacity={0.68} roughness={0.18} metalness={0.1} clearcoat={0.75}/>
       </mesh>
-      {/* Heavy bottom sealing bar with high-visibility yellow hazard stripe */}
-      <mesh position={[0, -3.54, 0]}>
+      {/* Heavy bottom sealing bar with safety hazard stripe */}
+      <mesh position={[0, -3.54, 0]} castShadow>
         <boxGeometry args={[12.78, 0.16, 0.16]}/>
-        <meshStandardMaterial color={alert ? '#dc2626' : '#f59e0b'} roughness={0.45} metalness={0.25}/>
+        <meshStandardMaterial color={alert ? '#dc2626' : '#d99b1e'} roughness={0.45} metalness={0.28}/>
       </mesh>
     </group>
-    {/* RFID + Reed Switch access control pedestal stationed at the left front column */}
+    {/* RFID + Reed Switch access control pedestal stationed at left front column */}
     <group position={[-7.25, 0, 0.62]}>
-      <mesh position={[0, 0.58, 0]} castShadow><boxGeometry args={[0.22, 1.16, 0.22]}/><meshStandardMaterial color="#1e3a46" metalness={0.35} roughness={0.5}/></mesh>
-      <mesh position={[0, 1.28, 0.06]} castShadow><boxGeometry args={[0.52, 0.68, 0.26]}/><meshStandardMaterial color="#18333d" roughness={0.45}/></mesh>
-      <mesh position={[0, 1.44, 0.2]}><boxGeometry args={[0.36, 0.18, 0.025]}/><meshBasicMaterial color={checkpoint}/></mesh>
-      <mesh position={[0, 1.16, 0.2]}><boxGeometry args={[0.3, 0.22, 0.025]}/><meshStandardMaterial color="#e6f7f5" emissive={checkpoint} emissiveIntensity={phase === 'SCANNING' ? 0.5 : 0.15}/></mesh>
-      <Label position={[-0.65, 1.9, 0.22]} size={0.14} bg="#0f172a" border="#2dd4bf" color="#ffffff">TRẠM ĐỌC RFID</Label>
+      <mesh position={[0, 0.58, 0]} castShadow receiveShadow><boxGeometry args={[0.22, 1.16, 0.22]}/><meshStandardMaterial color="#334155" metalness={0.55} roughness={0.42}/></mesh>
+      <mesh position={[0, 1.28, 0.06]} castShadow><boxGeometry args={[0.52, 0.68, 0.26]}/><meshStandardMaterial color="#1e293b" metalness={0.45} roughness={0.4}/></mesh>
+      <mesh position={[0, 1.44, 0.2]}><boxGeometry args={[0.36, 0.18, 0.025]}/><meshStandardMaterial color={checkpoint} emissive={checkpoint} emissiveIntensity={0.65}/></mesh>
+      <mesh position={[0, 1.16, 0.2]}><boxGeometry args={[0.3, 0.22, 0.025]}/><meshStandardMaterial color="#e2e8f0" emissive={checkpoint} emissiveIntensity={phase === 'SCANNING' ? 0.5 : 0.12}/></mesh>
+      <Label position={[-0.65, 1.9, 0.22]} size={0.14} bg="#ffffff" border="#0f766e" color="#0f172a">TRẠM ĐỌC RFID</Label>
     </group>
-    <Label position={[3.8, 3.92, 0.48]} size={0.18} bg={alert ? '#991b1b' : '#0f172a'} border={alert ? '#f87171' : '#2dd4bf'} color="#ffffff">{alert ? 'CẢNH BÁO · CỬA KHO' : phase === 'OPENING' ? 'ĐANG MỞ · CỬA KHO' : phase === 'CLOSING' ? 'ĐANG ĐÓNG · CỬA KHO' : state === 'OPEN' ? 'CỬA KHO ĐANG MỞ' : 'CỬA KHO ĐANG ĐÓNG'}</Label>
+    <Label position={[3.8, 3.92, 0.48]} size={0.18} bg={alert ? '#fff1f2' : '#ffffff'} border={alert ? '#dc2626' : '#0f766e'} color={alert ? '#991b1b' : '#0f172a'}>{alert ? 'CẢNH BÁO · CỬA KHO' : phase === 'OPENING' ? 'ĐANG MỞ · CỬA KHO' : phase === 'CLOSING' ? 'ĐANG ĐÓNG · CỬA KHO' : state === 'OPEN' ? 'CỬA KHO ĐANG MỞ' : 'CỬA KHO ĐANG ĐÓNG'}</Label>
   </group>;
 }
 function WarehouseEmployee({ phase, doorOpen, employeeName, speedMultiplier = 1, onComplete, targetsRef }: { phase: AccessPhase; doorOpen: boolean; employeeName?: string; speedMultiplier?: number; onComplete?: (phase: AccessPhase) => void; targetsRef?: React.MutableRefObject<SceneTargets> }) {
@@ -358,7 +446,7 @@ function WarehouseEmployee({ phase, doorOpen, employeeName, speedMultiplier = 1,
         </group>
       </group>
     </group>
-    <Label position={[0,2.55,0]} size={.155} bg="#064e3b" border="#34d399" color="#ffffff">{employeeName ? `${employeeName.toUpperCase()} · THẺ RFID` : 'NHÂN VIÊN · THẺ RFID'}</Label>
+    <Label position={[0,2.55,0]} size={.155} bg="#ffffff" border="#059669" color="#0f172a">{employeeName ? `${employeeName.toUpperCase()} · THẺ RFID` : 'NHÂN VIÊN · THẺ RFID'}</Label>
   </group>;
 }
 function IndoorWarehouseWorker({ paused }: { paused: boolean }) {
@@ -395,7 +483,7 @@ function IndoorWarehouseWorker({ paused }: { paused: boolean }) {
         <mesh position={[0, 0.17, 0]} castShadow><sphereGeometry args={[0.18, 12, 10, 0, Math.PI * 2, 0, Math.PI / 2]}/><meshStandardMaterial color="#38bdf8" roughness={0.35}/></mesh>
       </group>
     </group>
-    <Label position={[0, 2.28, 0]} size={0.135} color="#1e3a8a">NV KHO · KIỂM KỆ</Label>
+    <Label position={[0, 2.28, 0]} size={0.135} bg="#ffffff" border="#2563eb" color="#0f172a">NV KHO · KIỂM KỆ</Label>
   </group>;
 }
 const TRUCK_STATES = new Set<DemoState>(['TRUCK_APPROACHING', 'TRUCK_DOCKING', 'DOCKED', 'TRUCK_UNLOADING', 'IN_TRANSIT', 'DESTINATION_ARRIVAL']);
@@ -409,6 +497,8 @@ function SceneCameraDirector({
   transferMode,
   campusCount,
   targetsRef,
+  selectedZone,
+  selectedItem,
 }: {
   focus: boolean;
   phase: AccessPhase;
@@ -416,17 +506,20 @@ function SceneCameraDirector({
   transferMode: boolean;
   campusCount: number;
   targetsRef: React.MutableRefObject<SceneTargets>;
+  selectedZone?: string;
+  selectedItem?: Inventory | null;
 }) {
   const camera = useThree(state => state.camera);
   const gl = useThree(state => state.gl);
   const controls = useThree(state => state.controls) as { target: THREE.Vector3; update: () => void } | null;
   const returningToOverview = useRef(false);
+  const focusGlideUntil = useRef(0);
   const wasTracking = useRef(false);
   const userInteractingUntil = useRef(0);
   const desiredTarget = useMemo(() => new THREE.Vector3(), []);
   const desiredPos = useMemo(() => new THREE.Vector3(), []);
 
-  // Only follow automatically when a demo animation is actively moving. Never lock the camera while idle!
+  // Only follow automatically when a demo animation is actively moving or user clicked a zone/item. Never lock camera!
   const accessActive = ACTIVE_ACCESS_PHASES.has(phase);
   const demoActive = demoState !== 'IDLE' && demoState !== 'COMPLETE';
   const tracking = accessActive || demoActive;
@@ -435,7 +528,8 @@ function SceneCameraDirector({
     const dom = gl.domElement;
     const onUserInteract = () => {
       returningToOverview.current = false;
-      userInteractingUntil.current = performance.now() + 2200;
+      focusGlideUntil.current = 0;
+      userInteractingUntil.current = performance.now() + 2400;
     };
     dom.addEventListener('pointerdown', onUserInteract, { passive: true });
     dom.addEventListener('wheel', onUserInteract, { passive: true });
@@ -451,12 +545,25 @@ function SceneCameraDirector({
     }
     if (tracking) {
       returningToOverview.current = false;
+      focusGlideUntil.current = 0;
     }
     wasTracking.current = tracking;
   }, [tracking]);
 
+  useEffect(() => {
+    if (tracking) return;
+    if (selectedItem || selectedZone === 'receiving' || selectedZone === 'shipping') {
+      userInteractingUntil.current = 0;
+      focusGlideUntil.current = performance.now() + 1400;
+    } else if (selectedZone === 'overview') {
+      returningToOverview.current = true;
+      focusGlideUntil.current = 0;
+    }
+  }, [selectedZone, selectedItem?.id, tracking]);
+
   useFrame((_, delta) => {
-    if (!tracking && !returningToOverview.current) return;
+    const focusGliding = !tracking && performance.now() < focusGlideUntil.current;
+    if (!tracking && !returningToOverview.current && !focusGliding) return;
     if (performance.now() < userInteractingUntil.current) return;
 
     if (accessActive) {
@@ -485,6 +592,17 @@ function SceneCameraDirector({
         desiredTarget.set(0, 0, campusCount > 1 ? -12 * (campusCount - 1) : 2);
         desiredPos.set(campusCount > 1 ? 34 : 26, campusCount > 1 ? 36 : 24, campusCount > 1 ? 22 : 32);
       }
+    } else if (focusGliding) {
+      if (selectedItem) {
+        desiredTarget.set(2.0, 1.8, -1.2);
+        desiredPos.set(11.5, 9.6, 12.5);
+      } else if (selectedZone === 'receiving') {
+        desiredTarget.set(-6, 1.2, 9.2);
+        desiredPos.set(-12.5, 8.6, 18.2);
+      } else if (selectedZone === 'shipping') {
+        desiredTarget.set(6, 1.2, 9.2);
+        desiredPos.set(13.5, 8.6, 18.2);
+      }
     } else {
       desiredTarget.set(0, 0, campusCount > 1 ? -12 * (campusCount - 1) : 2);
       desiredPos.set(campusCount > 1 ? 34 : 26, campusCount > 1 ? 36 : 24, campusCount > 1 ? 22 : 32);
@@ -505,14 +623,16 @@ function SceneCameraDirector({
   });
   return null;
 }
-function Warehouse({ site, index, onSelectItem, selectedItemId, onSelectZone, selectedZone, activeSite, demoState, paused, accessDoorState, accessAlert, onSelectDoor, accessEmployeePhase, accessEmployeeName, onAccessMotionComplete, speedMultiplier, targetsRef, transferMode }: { site: Site; index: number; onSelectItem: (item: Inventory)=>void; selectedItemId?: string; onSelectZone: (zone:string)=>void; selectedZone:string; activeSite:boolean; demoState:DemoState; paused:boolean; accessDoorState?: 'OPEN' | 'CLOSED' | 'UNKNOWN'; accessAlert?: boolean; onSelectDoor?: () => void; accessEmployeePhase?: AccessPhase; accessEmployeeName?: string; onAccessMotionComplete?: (phase: AccessPhase) => void; speedMultiplier?: number; targetsRef?: React.MutableRefObject<SceneTargets>; transferMode?: boolean }) {
+function Warehouse({ site, index, onSelectItem, selectedItemId, onSelectZone, selectedZone, activeSite, demoState, paused, accessDoorState, accessAlert, onSelectDoor, accessEmployeePhase, accessEmployeeName, onAccessMotionComplete, speedMultiplier, targetsRef, transferMode, fefoRiskBySku }: { site: Site; index: number; onSelectItem: (item: Inventory)=>void; selectedItemId?: string; onSelectZone: (zone:string)=>void; selectedZone:string; activeSite:boolean; demoState:DemoState; paused:boolean; accessDoorState?: 'OPEN' | 'CLOSED' | 'UNKNOWN'; accessAlert?: boolean; onSelectDoor?: () => void; accessEmployeePhase?: AccessPhase; accessEmployeeName?: string; onAccessMotionComplete?: (phase: AccessPhase) => void; speedMultiplier?: number; targetsRef?: React.MutableRefObject<SceneTargets>; transferMode?: boolean; fefoRiskBySku?: Record<string, FefoRiskStatus> }) {
   const z = -index*28;
   const stocks = site.items;
   const corrugatedTex = useMemo(() => getCorrugatedMetalTexture(8, 2), []);
-  const floorTex = useMemo(() => getConcreteYardTexture(6, 5), []);
-  const wallMat = <meshStandardMaterial color="#f4f7f9" map={corrugatedTex ?? undefined} roughness={.58} metalness={.16} />;
-  const plinthMat = <meshStandardMaterial color="#1e293b" roughness={.55} metalness={.25} />;
-  const fasciaMat = <meshStandardMaterial color={activeSite ? '#0f766e' : '#334155'} emissive={activeSite ? '#0d9488' : '#000000'} emissiveIntensity={activeSite ? 0.14 : 0} roughness={.38} metalness={.32} />;
+  const corrugatedBump = useMemo(() => getCorrugatedBumpTexture(8, 2), []);
+  const epoxyFloorTex = useMemo(() => getEpoxyConcreteTexture(4, 4), []);
+  const epoxyRoughTex = useMemo(() => getEpoxyRoughnessTexture(4, 4), []);
+  const wallMat = <meshStandardMaterial color="#e6ecef" map={corrugatedTex ?? undefined} bumpMap={corrugatedBump ?? undefined} bumpScale={0.04} roughness={0.54} metalness={0.26} />;
+  const plinthMat = <meshStandardMaterial color="#374151" roughness={0.82} metalness={0.12} />;
+  const fasciaMat = <meshStandardMaterial color={activeSite ? '#0f766e' : '#334155'} roughness={0.42} metalness={0.35} />;
   const effectiveDoorState: 'OPEN' | 'CLOSED' | 'UNKNOWN' =
     index > 0 || transferMode || (demoState !== 'IDLE' && demoState !== 'COMPLETE') || ['OPENING', 'ENTERING', 'WAITING_CLOSE', 'WAITING_ALERT'].includes(accessEmployeePhase ?? 'IDLE')
       ? 'OPEN'
@@ -526,66 +646,73 @@ function Warehouse({ site, index, onSelectItem, selectedItemId, onSelectZone, se
     <AccessDoor state={effectiveDoorState} alert={!!accessAlert && demoState === 'IDLE'} phase={accessEmployeePhase ?? 'IDLE'} speedMultiplier={speedMultiplier} onSelect={onSelectDoor} onComplete={onAccessMotionComplete}/>
     {index===0 && <WarehouseEmployee phase={accessEmployeePhase ?? 'IDLE'} doorOpen={effectiveDoorState === 'OPEN'} employeeName={accessEmployeeName} speedMultiplier={speedMultiplier} onComplete={onAccessMotionComplete} targetsRef={targetsRef}/>}
     <IndoorWarehouseWorker paused={paused}/>
-    {/* Polished industrial concrete slab with subtle border apron & glowing active zone ring */}
-    <mesh position={[0,-.24,0]} receiveShadow><boxGeometry args={[17.4,.34,14.4]}/><meshStandardMaterial color={activeSite ? '#0d9488' : '#94a3b8'} roughness={.75}/></mesh>
-    <mesh position={[0,-.22,0]} receiveShadow><boxGeometry args={[16.8,.35,13.8]}/><meshStandardMaterial color="#e8eef2" map={floorTex ?? undefined} roughness={.46} metalness={.1}/></mesh>
-    {/* Glowing emerald/amber safety aisle runner along the West Forklift Aisle (x = -4.7) */}
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-4.7, -0.042, 0.4]}>
+    {/* Precast foundation slab apron + neutral industrial epoxy-coated warehouse floor */}
+    <mesh position={[0,-.24,0]} receiveShadow><boxGeometry args={[17.4,.34,14.4]}/><meshStandardMaterial color={activeSite ? '#334155' : '#64748b'} roughness={0.82}/></mesh>
+    <mesh position={[0,-.22,0]} receiveShadow><boxGeometry args={[16.8,.35,13.8]}/><meshPhysicalMaterial color="#c9d2d8" map={epoxyFloorTex ?? undefined} roughnessMap={epoxyRoughTex ?? undefined} roughness={0.36} metalness={0.08} clearcoat={0.28} clearcoatRoughness={0.34}/></mesh>
+    {/* Subtle non-neon industrial forklift aisle marking along x = -4.7 */}
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-4.7, -0.042, 0.4]} receiveShadow>
       <planeGeometry args={[2.1, 11.4]} />
-      <meshBasicMaterial color="#0d9488" transparent opacity={0.14} />
+      <meshStandardMaterial color="#64748b" transparent opacity={0.14} roughness={0.5} />
     </mesh>
     {[-5.75, -3.65].map(ax => (
       <mesh key={`aisle-line-${ax}`} rotation={[-Math.PI / 2, 0, 0]} position={[ax, -0.038, 0.4]}>
         <planeGeometry args={[0.09, 11.4]} />
-        <meshBasicMaterial color="#14b8a6" transparent opacity={0.75} />
+        <meshStandardMaterial color="#d99b1e" roughness={0.52} />
       </mesh>
     ))}
     {/* Exterior dock apron safety stripes */}
     {[-6.2, 6.2].map(sx => (
       <mesh key={`dock-stripe-${sx}`} rotation={[-Math.PI / 2, 0, 0]} position={[sx, -0.04, 10.2]}>
         <planeGeometry args={[0.14, 6.2]} />
-        <meshBasicMaterial color="#f59e0b" transparent opacity={0.7} />
+        <meshStandardMaterial color="#d99b1e" roughness={0.52} />
       </mesh>
     ))}
-    {/* Exterior industrial walls + dark slate base plinth + teal architectural roofline fascia */}
-    <mesh position={[0,2.2,-6.8]} castShadow>{/* rear wall */}<boxGeometry args={[17,4.8,.35]}/>{wallMat}</mesh>
-    <mesh position={[0,.35,-6.8]}><boxGeometry args={[17.08,.72,.39]}/>{plinthMat}</mesh>
+    {/* Exterior industrial walls + concrete base plinth + corporate fascia */}
+    <mesh position={[0,2.2,-6.8]} castShadow receiveShadow>{/* rear wall */}<boxGeometry args={[17,4.8,.35]}/>{wallMat}</mesh>
+    <mesh position={[0,.35,-6.8]} receiveShadow><boxGeometry args={[17.08,.72,.39]}/>{plinthMat}</mesh>
     <mesh position={[0,4.52,-6.8]}><boxGeometry args={[17.12,.26,.41]}/>{fasciaMat}</mesh>
-    <mesh position={[8.3,2.2,0]} castShadow><boxGeometry args={[.35,4.8,13.6]}/>{wallMat}</mesh>
-    <mesh position={[8.3,.35,0]}><boxGeometry args={[.39,.72,13.68]}/>{plinthMat}</mesh>
+    <mesh position={[8.3,2.2,0]} castShadow receiveShadow><boxGeometry args={[.35,4.8,13.6]}/>{wallMat}</mesh>
+    <mesh position={[8.3,.35,0]} receiveShadow><boxGeometry args={[.39,.72,13.68]}/>{plinthMat}</mesh>
     <mesh position={[8.3,4.52,0]}><boxGeometry args={[.41,.26,13.72]}/>{fasciaMat}</mesh>
-    <mesh position={[-8.3,2.2,0]} castShadow><boxGeometry args={[.35,4.8,13.6]}/>{wallMat}</mesh>
-    <mesh position={[-8.3,.35,0]}><boxGeometry args={[.39,.72,13.68]}/>{plinthMat}</mesh>
+    <mesh position={[-8.3,2.2,0]} castShadow receiveShadow><boxGeometry args={[.35,4.8,13.6]}/>{wallMat}</mesh>
+    <mesh position={[-8.3,.35,0]} receiveShadow><boxGeometry args={[.39,.72,13.68]}/>{plinthMat}</mesh>
     <mesh position={[-8.3,4.52,0]}><boxGeometry args={[.41,.26,13.72]}/>{fasciaMat}</mesh>
-    {/* Overhead open steel roof trusses + industrial LED high-bay lights */}
+    {/* Overhead open steel roof trusses + neutral industrial high-bay LED fixtures */}
     {[-3.6, 0, 3.6].map(tz => <group key={`truss-${tz}`} position={[0,4.56,tz]}>
-      <mesh castShadow><boxGeometry args={[16.5,.12,.14]}/><meshStandardMaterial color="#486370" metalness={.55} roughness={.42}/></mesh>
+      <mesh castShadow><boxGeometry args={[16.5,.12,.14]}/><meshStandardMaterial color="#3b4c5a" metalness={.62} roughness={.38}/></mesh>
       {[-5.5, 0, 5.5].map(tx => <group key={tx} position={[tx,.12,0]}>
-        <mesh><boxGeometry args={[.14,.18,.14]}/><meshStandardMaterial color="#37515f" metalness={.5}/></mesh>
-        <mesh position={[0,-.22,0]}><boxGeometry args={[.72,.06,.24]}/><meshStandardMaterial color="#f8fafc" emissive="#e0f2fe" emissiveIntensity={.75}/></mesh>
+        <mesh><boxGeometry args={[.14,.18,.14]}/><meshStandardMaterial color="#2c3d4a" metalness={.58} roughness={.4}/></mesh>
+        <mesh position={[0,-.21,0]}><boxGeometry args={[.84,.08,.3]}/><meshStandardMaterial color="#334155" metalness={.5} roughness={.4}/></mesh>
+        <mesh position={[0,-.255,0]}><boxGeometry args={[.76,.02,.22]}/><meshStandardMaterial color="#f8fafc" emissive="#f8fafc" emissiveIntensity={0.65}/></mesh>
       </group>)}
     </group>)}
-    {/* Front warehouse portal: side facade columns + overhead rolled-up shutter housing, keeping the lower aisle 100% open for forklifts. */}
+    {activeSite && (
+      <>
+        <pointLight position={[-2.2, 4.1, -1.2]} color="#f8fafc" intensity={5.2} distance={16} decay={1.8} />
+        <pointLight position={[4.2, 4.1, -1.2]} color="#f8fafc" intensity={5.2} distance={16} decay={1.8} />
+      </>
+    )}
+    {/* Front warehouse portal: side facade columns + overhead rolled-up shutter housing */}
     {[-7.55,7.55].map(x => <group key={`front-col-${x}`}>
-      <mesh position={[x,2.2,6.8]} castShadow><boxGeometry args={[1.85,4.8,.35]}/>{wallMat}</mesh>
-      <mesh position={[x,.35,6.8]}><boxGeometry args={[1.89,.72,.39]}/>{plinthMat}</mesh>
+      <mesh position={[x,2.2,6.8]} castShadow receiveShadow><boxGeometry args={[1.85,4.8,.35]}/>{wallMat}</mesh>
+      <mesh position={[x,.35,6.8]} receiveShadow><boxGeometry args={[1.89,.72,.39]}/>{plinthMat}</mesh>
     </group>)}
-    <mesh position={[0,4.25,6.8]} castShadow><boxGeometry args={[13.25,.7,.35]}/>{wallMat}</mesh>
+    <mesh position={[0,4.25,6.8]} castShadow receiveShadow><boxGeometry args={[13.25,.7,.35]}/>{wallMat}</mesh>
     <mesh position={[0,4.52,6.8]}><boxGeometry args={[17.12,.26,.41]}/>{fasciaMat}</mesh>
-    <mesh position={[0,3.72,6.82]} castShadow><boxGeometry args={[13.1,.38,.44]}/><meshStandardMaterial color="#2f4d5c" roughness={.5} metalness={.3}/></mesh>
+    <mesh position={[0,3.72,6.82]} castShadow><boxGeometry args={[13.1,.38,.44]}/><meshStandardMaterial color="#2b3b47" roughness={.44} metalness={.45}/></mesh>
     {[-6.55,6.55].map(x => <group key={`bay-jamb-${x}`}>
-      <mesh position={[x,1.8,6.82]}><boxGeometry args={[.16,3.6,.4]}/><meshStandardMaterial color="#2f4d5c" roughness={.55}/></mesh>
-      <mesh position={[x,.42,7.05]} castShadow><cylinderGeometry args={[.1,.12,.84,10]}/><meshStandardMaterial color="#f59e0b" roughness={.45}/></mesh>
+      <mesh position={[x,1.8,6.82]} castShadow><boxGeometry args={[.16,3.6,.4]}/><meshStandardMaterial color="#2b3b47" roughness={.48} metalness={.42}/></mesh>
+      <mesh position={[x,.42,7.05]} castShadow><cylinderGeometry args={[.1,.12,.84,12]}/><meshStandardMaterial color="#d99b1e" roughness={.45} metalness={0.2}/></mesh>
     </group>)}
     <Billboard position={[0,5.95,6.98]}>
-      <mesh position={[0,0,-.02]}><boxGeometry args={[6.64,1.08,.1]}/><meshBasicMaterial color={activeSite ? '#0f766e' : '#1e293b'} toneMapped={false}/></mesh>
+      <mesh position={[0,0,-.02]}><boxGeometry args={[6.64,1.08,.1]}/><meshBasicMaterial color={activeSite ? '#0f766e' : '#334155'} toneMapped={false}/></mesh>
       <mesh position={[0,0,0]}><boxGeometry args={[6.4,0.9,.12]}/><meshBasicMaterial color="#ffffff" toneMapped={false}/></mesh>
       <mesh position={[-3.02,0,.07]}><boxGeometry args={[.16,.68,.02]}/><meshBasicMaterial color={activeSite ? '#0d9488' : '#475569'} toneMapped={false}/></mesh>
       <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.15,.085]} fontSize={.3} color="#0f172a" anchorX="center" anchorY="middle" maxWidth={5.8}>{site.name}</Text>
       <Text font="/fonts/ibm-plex-sans.ttf" position={[0,-.18,.085]} fontSize={.155} color="#0f766e" anchorX="center" anchorY="middle" maxWidth={5.8}>{`${site.storeName} · ${site.code}`}</Text>
     </Billboard>
     {/* Two dense rack banks leave the west aisle clear for the camera-to-storage forklift route. */}
-    {[-3,.5].map((rackZ,row)=>[-1.8,2.2,6.2].map((rackX,col)=><Rack key={`${row}-${col}`} x={rackX} z={rackZ} items={stocks.slice(row*3+col).concat(stocks.slice(0,row*3+col))} onSelect={onSelectItem} selectedItemId={selectedItemId}/>))}
+    {[-3,.5].map((rackZ,row)=>[-1.8,2.2,6.2].map((rackX,col)=><Rack key={`${row}-${col}`} x={rackX} z={rackZ} items={stocks.slice(row*3+col).concat(stocks.slice(0,row*3+col))} onSelect={onSelectItem} selectedItemId={selectedItemId} fefoRiskBySku={index === 0 ? fefoRiskBySku : undefined}/>))}
     {!activeSite&&demoState==='IDLE'&&<ParkedForklift position={[10,0,5.1]}/>}
     <CameraGate x={-6} z={9.2} zone="receiving" selected={selectedZone==='receiving'} active={activeSite&&['WAITING_CONFIRMATION','IOT_CAMERA_SIMULATED','IOT_CAMERA_IN_SIMULATED'].includes(demoState)} onSelect={onSelectZone}/>
     <CameraGate x={6} z={9.2} zone="shipping" selected={selectedZone==='shipping'} active={activeSite&&demoState==='IOT_CAMERA_OUT_SIMULATED'} onSelect={onSelectZone}/>
@@ -599,38 +726,41 @@ function ParkedForklift({position}:{position:[number,number,number]}){
 function CameraGate({x,z,zone,selected,active,onSelect}:{x:number;z:number;zone:'receiving'|'shipping';selected:boolean;active:boolean;onSelect:(zone:string)=>void}){
   const led=useRef<THREE.Mesh>(null); const ring=useRef<THREE.Mesh>(null);
   const receiving=zone==='receiving';
-  const accent=receiving?'#65CFC7':'#e88b20';
+  const accent=receiving?'#0d9488':'#ea580c';
+  const borderHex=receiving?(active?'#0d9488':'#14b8a6'):(active?'#c2410c':'#ea580c');
+  const subtitleColor=receiving?'#0f766e':'#c2410c';
   const title=receiving?'NHẬP · ESP32-CAM':'XUẤT · ESP32-CAM';
-  useFrame(({clock})=>{const pulse=(Math.sin(clock.elapsedTime*4)+1)/2;if(led.current){const material=led.current.material as THREE.MeshBasicMaterial;material.color.set(active?accent:selected?accent:'#7897a8');material.opacity=active?.72+pulse*.28:.85;}if(ring.current){ring.current.scale.setScalar(active?1+pulse*.08:1);const material=ring.current.material as THREE.MeshBasicMaterial;material.color.set(active?accent:selected?accent:'#79bbca');material.opacity=active?.35+pulse*.25:selected?.58:.18;}});
+  useFrame(({clock})=>{const pulse=(Math.sin(clock.elapsedTime*4)+1)/2;if(led.current){const material=led.current.material as THREE.MeshBasicMaterial;material.color.set(active?(receiving?'#16a34a':'#ea580c'):selected?accent:'#64748b');material.opacity=active?.75+pulse*.25:.9;}if(ring.current){ring.current.scale.setScalar(active?1+pulse*.08:1);const material=ring.current.material as THREE.MeshBasicMaterial;material.color.set(active?accent:selected?accent:'#94a3b8');material.opacity=active?.28+pulse*.18:selected?.4:.12;}});
   return <group position={[x,0,z]} onClick={()=>onSelect(zone)}>
-    <mesh position={[-1.75,1.7,-1.55]} castShadow><boxGeometry args={[.18,3.4,.18]}/><meshStandardMaterial color="#526c7b" metalness={.4}/></mesh>
-    <mesh position={[-.875,3.4,-1.55]} castShadow><boxGeometry args={[1.9,.14,.14]}/><meshStandardMaterial color="#526c7b" metalness={.4}/></mesh>
-    <mesh position={[-1.75,.12,-1.55]} receiveShadow><boxGeometry args={[.65,.24,.65]}/><meshStandardMaterial color="#77858b"/></mesh>
-    <mesh position={[-1.75,1.35,-1.35]} castShadow><boxGeometry args={[.55,.7,.28]}/><meshStandardMaterial color="#e5ebea"/></mesh>
-    <mesh position={[-1.75,1.4,-1.2]}><planeGeometry args={[.38,.32]}/><meshBasicMaterial color={active?accent:'#304b59'}/></mesh>
+    <mesh position={[-1.75,1.7,-1.55]} castShadow receiveShadow><boxGeometry args={[.18,3.4,.18]}/><meshStandardMaterial color="#475569" metalness={.62} roughness={.38}/></mesh>
+    <mesh position={[-.875,3.4,-1.55]} castShadow><boxGeometry args={[1.9,.14,.14]}/><meshStandardMaterial color="#475569" metalness={.62} roughness={.38}/></mesh>
+    <mesh position={[-1.75,.12,-1.55]} receiveShadow><boxGeometry args={[.65,.24,.65]}/><meshStandardMaterial color="#64748b" roughness={0.78}/></mesh>
+    <mesh position={[-1.75,1.35,-1.35]} castShadow><boxGeometry args={[.55,.7,.28]}/><meshStandardMaterial color="#e2e8f0" roughness={0.4} metalness={0.25}/></mesh>
+    <mesh position={[-1.75,1.4,-1.2]}><planeGeometry args={[.38,.32]}/><meshStandardMaterial color={active?accent:'#1e293b'} emissive={active?accent:'#000000'} emissiveIntensity={active?0.45:0}/></mesh>
     {[-1,1].map(side=><group key={`guard-${side}`} position={[side*1.9,0,.8]}>
-      <mesh position={[0,.4,0]} castShadow><cylinderGeometry args={[.09,.12,.8,10]}/><meshStandardMaterial color="#efbc42"/></mesh>
-      <mesh position={[0,.52,0]}><cylinderGeometry args={[.094,.1,.15,10]}/><meshStandardMaterial color="#34434b"/></mesh>
+      <mesh position={[0,.4,0]} castShadow><cylinderGeometry args={[.09,.12,.8,12]}/><meshStandardMaterial color="#d99b1e" roughness={0.44} metalness={0.2}/></mesh>
+      <mesh position={[0,.52,0]}><cylinderGeometry args={[.094,.1,.15,12]}/><meshStandardMaterial color="#1e293b" roughness={0.5}/></mesh>
     </group>)}
-    {/* Camera housing and lens aimed at the parcel inspection area. */}
+    {/* Camera housing and optical lens aimed at parcel inspection area */}
     <group position={[0,3.45,-1.55]}>
-      <mesh position={[0,0,-.08]} castShadow><boxGeometry args={[.14,.14,.25]}/><meshStandardMaterial color="#526c7b" metalness={.35}/></mesh>
-      <mesh position={[0,0,.68]} castShadow><boxGeometry args={[.1,.1,1.48]}/><meshStandardMaterial color="#526c7b" metalness={.35}/></mesh>
-      <mesh position={[0,-.18,1.32]} castShadow><boxGeometry args={[.65,.4,.72]}/><meshStandardMaterial color="#e8eef0" metalness={.15} roughness={.5}/></mesh>
-      <mesh position={[0,-.22,1.71]} rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[.17,.17,.16,24]}/><meshStandardMaterial color="#152b36" metalness={.4}/></mesh>
-      <mesh position={[0,-.22,1.8]}><circleGeometry args={[.11,24]}/><meshStandardMaterial color="#49aac4" emissive={active?'#168567':'#102a36'} emissiveIntensity={.6}/></mesh>
-      <mesh position={[0,-.48,-.08]} castShadow><boxGeometry args={[.48,.5,.22]}/><meshStandardMaterial color="#e4edf1" metalness={.2}/></mesh>
-      <mesh ref={led} position={[.15,-.47,.04]}><sphereGeometry args={[.055,12,10]}/><meshBasicMaterial color="#7897a8"/></mesh>
+      <mesh position={[0,0,-.08]} castShadow><boxGeometry args={[.14,.14,.25]}/><meshStandardMaterial color="#475569" metalness={.58} roughness={.38}/></mesh>
+      <mesh position={[0,0,.68]} castShadow><boxGeometry args={[.1,.1,1.48]}/><meshStandardMaterial color="#475569" metalness={.58} roughness={.38}/></mesh>
+      <mesh position={[0,-.18,1.32]} castShadow><boxGeometry args={[.65,.4,.72]}/><meshStandardMaterial color="#e2e8f0" metalness={.22} roughness={.42}/></mesh>
+      <mesh position={[0,-.22,1.71]} rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[.17,.17,.16,24]}/><meshStandardMaterial color="#1e293b" metalness={.55} roughness={.35}/></mesh>
+      <mesh position={[0,-.22,1.8]}><circleGeometry args={[.11,24]}/><meshPhysicalMaterial color="#0f172a" roughness={0.1} metalness={0.35} clearcoat={0.9} emissive={active?'#0f766e':'#000000'} emissiveIntensity={0.45}/></mesh>
+      <mesh position={[0,-.48,-.08]} castShadow><boxGeometry args={[.48,.5,.22]}/><meshStandardMaterial color="#cbd5e1" metalness={.35} roughness={.45}/></mesh>
+      <mesh ref={led} position={[.15,-.47,.04]}><sphereGeometry args={[.055,12,10]}/><meshBasicMaterial color="#64748b"/></mesh>
     </group>
     <Billboard position={[0,3.58,.68]}>
-      <mesh position={[0,0,-0.02]}><boxGeometry args={[3.16,.84,.05]}/><meshBasicMaterial color={receiving ? '#14b8a6' : '#fb923c'} toneMapped={false}/></mesh>
-      <mesh><boxGeometry args={[3.02,.72,.06]}/><meshBasicMaterial color={receiving ? '#042f2e' : '#431407'} toneMapped={false}/></mesh>
-      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.13,.055]} fontSize={.2} color="#ffffff" anchorX="center" anchorY="middle" maxWidth={2.85}>{title}</Text>
-      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,-.15,.055]} fontSize={.125} color={receiving ? '#99f6e4' : '#fde68a'} anchorX="center" anchorY="middle" maxWidth={2.85}>{receiving?(active?'ĐANG ĐỐI CHIẾU MÃ KIỆN':'ĐƯA TEM QR VÀO CAMERA'):'QUÉT MÃ XUẤT KHO'}</Text>
-    </Billboard>    {[-1,1].map((side)=><mesh key={side} rotation={[-Math.PI/2,0,0]} position={[side*1.28,.018,0]}><planeGeometry args={[.045,2.35]}/><meshBasicMaterial color={accent} transparent opacity={selected||active?.62:.3}/></mesh>)}
-    {[-1,1].map((side)=><mesh key={`end-${side}`} rotation={[-Math.PI/2,0,0]} position={[0,.018,side*1.18]}><planeGeometry args={[2.6,.045]}/><meshBasicMaterial color={accent} transparent opacity={selected||active?.62:.3}/></mesh>)}
-    <mesh ref={ring} rotation={[-Math.PI/2,0,0]} position={[0,.02,0]}><planeGeometry args={[2.3,2.1]}/><meshBasicMaterial color={accent} transparent opacity={.15} depthWrite={false}/></mesh>
-    <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.035,.4]} rotation={[-Math.PI/2,0,0]} fontSize={.26} color={receiving ? '#064e3b' : '#7c2d12'} outlineWidth={0.025} outlineColor="#ffffff">{receiving?'01 · NHẬP':'02 · XUẤT'}</Text>
+      <mesh position={[0,0,-0.02]}><boxGeometry args={[3.22,.88,.05]}/><meshBasicMaterial color={borderHex} toneMapped={false}/></mesh>
+      <mesh><boxGeometry args={[3.06,.74,.06]}/><meshBasicMaterial color="#ffffff" toneMapped={false}/></mesh>
+      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.13,.055]} fontSize={.21} color="#0f172a" anchorX="center" anchorY="middle" maxWidth={2.9}>{title}</Text>
+      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,-.15,.055]} fontSize={.13} color={subtitleColor} anchorX="center" anchorY="middle" maxWidth={2.9}>{receiving?(active?'ĐANG ĐỐI CHIẾU MÃ KIỆN':'ĐƯA TEM QR VÀO CAMERA'):'QUÉT MÃ XUẤT KHO'}</Text>
+    </Billboard>
+    {[-1,1].map((side)=><mesh key={side} rotation={[-Math.PI/2,0,0]} position={[side*1.28,.018,0]}><planeGeometry args={[.045,2.35]}/><meshStandardMaterial color={accent} transparent opacity={selected||active?.7:.35} roughness={0.5}/></mesh>)}
+    {[-1,1].map((side)=><mesh key={`end-${side}`} rotation={[-Math.PI/2,0,0]} position={[0,.018,side*1.18]}><planeGeometry args={[2.6,.045]}/><meshStandardMaterial color={accent} transparent opacity={selected||active?.7:.35} roughness={0.5}/></mesh>)}
+    <mesh ref={ring} rotation={[-Math.PI/2,0,0]} position={[0,.02,0]}><planeGeometry args={[2.3,2.1]}/><meshBasicMaterial color={accent} transparent opacity={.12} depthWrite={false}/></mesh>
+    <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.035,.4]} rotation={[-Math.PI/2,0,0]} fontSize={.26} color={receiving ? '#0f766e' : '#c2410c'} outlineWidth={0.025} outlineColor="#ffffff">{receiving?'01 · NHẬP':'02 · XUẤT'}</Text>
   </group>;
 }
 function ActiveVehicles({ state, paused, runId, callback, product, inventory, destinationZ, transferMode, speedMultiplier = 1, targetsRef }: { state:DemoState; paused:boolean; runId:number; callback:(s:DemoState)=>void; product:Props['demoProduct']; inventory?:Inventory; destinationZ:number; transferMode:boolean; speedMultiplier?: number; targetsRef?: React.MutableRefObject<SceneTargets> }) {
@@ -768,14 +898,14 @@ function ActiveVehicles({ state, paused, runId, callback, product, inventory, de
     <group ref={truck} position={[ROAD_LANES[0],0,28]} rotation={[0,Math.PI/2,0]} visible={activeTruck}>
       <FreightTruckModel refrigerated/>
       <group ref={gate} position={[-1.61,.55,0]}><mesh><boxGeometry args={[.1,1.05,1.45]}/><meshStandardMaterial color="#d8e5eb"/></mesh></group>
-      <group ref={cargo} position={[-.55,.68,0]}><LogisticsPallet kind={inventory?packagingFor(inventory.sku.product.name):'cardboard'}/><Label position={[0,1.35,0]} size={.18}>{product?.name ?? 'KIỆN HÀNG'}</Label></group>
+      <group ref={cargo} position={[-.55,.68,0]}><LogisticsPallet kind={inventory?packagingFor(inventory.sku.product.name):'cardboard'}/><Label position={[0,1.35,0]} size={.18} bg="#ffffff" border="#0f766e" color="#0f172a">{product?.name ?? 'KIỆN HÀNG'}</Label></group>
     </group>
     <group ref={fork} position={[transferMode?0:10,0,transferMode?11.8:5.1]} visible={activeFork}>
       <ForkliftVehicle liftRef={lift} driverRef={driver} steeringRef={steering} cargo={<group ref={forkCargo} position={[0,.1,0]} visible={false}><LogisticsPallet kind={inventory?packagingFor(inventory.sku.product.name):'cardboard'}/></group>}/>
     </group>
     {transferMode&&<group ref={pickPallet} position={[-4.7,0,-2.2]} visible={state==='TRANSFER_PREPARING'||state==='FORKLIFT_PICKUP'}>
       <LogisticsPallet kind={inventory?packagingFor(inventory.sku.product.name):'cardboard'}/>
-      <Label position={[0,1.25,0]} size={.16} color="#80521a">{product?.name ?? 'PALLET THEO PHIẾU'}</Label>
+      <Label position={[0,1.25,0]} size={.16} bg="#ffffff" border="#d97706" color="#0f172a">{product?.name ?? 'PALLET THEO PHIẾU'}</Label>
     </group>}
     {transferMode&&<group ref={destinationFork} position={[10,0,destinationZ+5.1]} visible={destinationForkActive}>
       <ForkliftVehicle liftRef={destinationLift} driverRef={destinationDriver} steeringRef={destinationSteering} cargo={<group ref={destinationCargo} position={[0,.1,0]} visible={false}><LogisticsPallet kind={inventory?packagingFor(inventory.sku.product.name):'cardboard'}/></group>}/>
@@ -831,46 +961,48 @@ function Campus({ props }: { props: Props }) {
   const yardConcreteTex = useMemo(() => getConcreteYardTexture(14, 24), []);
   const roadAsphaltTex = useMemo(() => getAsphaltTexture(3, 28), []);
   const skyTex = useMemo(() => getSkyDomeTexture(), []);
+  const shadowSize: [number, number] = useMemo(() => (typeof navigator !== 'undefined' && (navigator.hardwareConcurrency ?? 8) <= 4 ? [1024, 1024] : [2048, 2048]), []);
   return <>
-    <color attach="background" args={['#e6f0f7']}/><fog attach="fog" args={['#e6f0f7',96,235]}/>
+    <color attach="background" args={['#dbe5ee']}/><fog attach="fog" args={['#dbe5ee',92,230]}/>
     <mesh position={[0, 0, -15]}>
       <sphereGeometry args={[245, 16, 12]} />
       <meshBasicMaterial map={skyTex ?? undefined} color="#ffffff" side={THREE.BackSide} fog={false} />
     </mesh>
-    <Environment resolution={64} frames={1}>
-      <Lightformer form="rect" intensity={1.9} position={[0, 12, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[30, 30, 1]} color="#f8fafc" />
-      <Lightformer form="circle" intensity={2.5} position={[-20, 16, 14]} scale={8} color="#fffbeb" />
-      <Lightformer form="rect" intensity={1.0} position={[20, 6, -15]} rotation={[0, -Math.PI / 2, 0]} scale={[24, 10, 1]} color="#ccfbf1" />
-      <Lightformer form="rect" intensity={0.65} position={[0, -6, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[40, 40, 1]} color="#cbd5e1" />
+    <Environment resolution={128} frames={1}>
+      <Lightformer form="rect" intensity={1.7} position={[0, 14, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[32, 32, 1]} color="#f8fafc" />
+      <Lightformer form="circle" intensity={2.2} position={[-22, 18, 16]} scale={8} color="#fff7ed" />
+      <Lightformer form="rect" intensity={0.95} position={[22, 8, -14]} rotation={[0, -Math.PI / 2, 0]} scale={[26, 10, 1]} color="#e2e8f0" />
+      <Lightformer form="rect" intensity={0.55} position={[0, -6, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[42, 42, 1]} color="#94a3b8" />
     </Environment>
-    <hemisphereLight args={['#ffffff','#94a3b8',.88]}/><ambientLight intensity={.32}/>
-    <directionalLight position={[-22,34,16]} color="#fffaf0" intensity={2.35} castShadow shadow-mapSize={[1024,1024]} shadow-bias={-.0005} shadow-camera-left={-42} shadow-camera-right={42} shadow-camera-top={42} shadow-camera-bottom={-68} shadow-normalBias={.03}/>
-    <directionalLight position={[22,14,-18]} color="#e0f2fe" intensity={.48}/>
-    <mesh rotation={[-Math.PI/2,0,0]} position={[0,-.055,-15]} receiveShadow><planeGeometry args={[64,104]}/><meshStandardMaterial color="#dce4e8" map={yardConcreteTex ?? undefined} roughness={.86}/></mesh>
+    <hemisphereLight args={['#eef5fc','#6b7785',.62]}/><ambientLight intensity={.22}/>
+    <directionalLight position={[-24,36,20]} color="#fff8ee" intensity={2.15} castShadow shadow-mapSize={shadowSize} shadow-bias={-.00035} shadow-camera-left={-36} shadow-camera-right={36} shadow-camera-top={36} shadow-camera-bottom={-56} shadow-normalBias={.025}/>
+    <directionalLight position={[24,16,-20]} color="#dbeafe" intensity={.42}/>
+    <ContactShadows position={[0, -0.04, 0]} opacity={0.36} scale={34} blur={1.8} far={4.5} resolution={512} frames={1} color="#0f172a" />
+    <mesh rotation={[-Math.PI/2,0,0]} position={[0,-.055,-15]} receiveShadow><planeGeometry args={[64,104]}/><meshStandardMaterial color="#c8d2d8" map={yardConcreteTex ?? undefined} roughness={.84} metalness={0.04}/></mesh>
     {/* marked two-way truck road and yard apron */}
-    <mesh rotation={[-Math.PI/2,0,0]} position={[ROAD_CENTER_X,-.045,ROAD_CENTER_Z]} receiveShadow><planeGeometry args={[ROAD_WIDTH,ROAD_LENGTH]}/><meshStandardMaterial color="#334155" map={roadAsphaltTex ?? undefined} roughness={.85}/></mesh>
+    <mesh rotation={[-Math.PI/2,0,0]} position={[ROAD_CENTER_X,-.045,ROAD_CENTER_Z]} receiveShadow><planeGeometry args={[ROAD_WIDTH,ROAD_LENGTH]}/><meshStandardMaterial color="#334155" map={roadAsphaltTex ?? undefined} roughness={.86}/></mesh>
     <InstancedMainRoadMarkings />
     {['TRUCK_UNLOADING','WORKER_APPROACHING','FORKLIFT_TO_TRUCK','PALLET_UNLOADING'].includes(props.demoState)&&<>
       <group position={[7.1,-.02,11.5]}>
-        <mesh position={[0,0,-1.15]}><boxGeometry args={[2.5,.025,.07]}/><meshBasicMaterial color="#f5bf35"/></mesh>
-        <mesh position={[0,0,1.15]}><boxGeometry args={[2.5,.025,.07]}/><meshBasicMaterial color="#f5bf35"/></mesh>
-        <mesh position={[-1.22,0,0]}><boxGeometry args={[.07,.025,2.3]}/><meshBasicMaterial color="#f5bf35"/></mesh>
-        <mesh position={[1.22,0,0]}><boxGeometry args={[.07,.025,2.3]}/><meshBasicMaterial color="#f5bf35"/></mesh>
+        <mesh position={[0,0,-1.15]}><boxGeometry args={[2.5,.025,.07]}/><meshStandardMaterial color="#d99b1e" roughness={0.5}/></mesh>
+        <mesh position={[0,0,1.15]}><boxGeometry args={[2.5,.025,.07]}/><meshStandardMaterial color="#d99b1e" roughness={0.5}/></mesh>
+        <mesh position={[-1.22,0,0]}><boxGeometry args={[.07,.025,2.3]}/><meshStandardMaterial color="#d99b1e" roughness={0.5}/></mesh>
+        <mesh position={[1.22,0,0]}><boxGeometry args={[.07,.025,2.3]}/><meshStandardMaterial color="#d99b1e" roughness={0.5}/></mesh>
       </group>
-      <Label position={[7.1,2,11.5]} size={.2} color="#a56608">{props.demoState==='TRUCK_UNLOADING'?'ĐIỂM HẠ PALLET':props.demoState==='PALLET_UNLOADING'?'XE NÂNG ĐANG NHẤC PALLET':'PALLET ĐÃ HẠ · CHỜ XE NÂNG'}</Label>
+      <Label position={[7.1,2,11.5]} size={.2} bg="#ffffff" border="#d97706" color="#0f172a">{props.demoState==='TRUCK_UNLOADING'?'ĐIỂM HẠ PALLET':props.demoState==='PALLET_UNLOADING'?'XE NÂNG ĐANG NHẤC PALLET':'PALLET ĐÃ HẠ · CHỜ XE NÂNG'}</Label>
     </>}
-    {props.campusWarehouses.map((site,i)=><Warehouse key={site.id} site={site} index={i} onSelectItem={props.onSelectItem} selectedItemId={selectedId} onSelectZone={props.onSelectZone} selectedZone={props.selectedZone} activeSite={i===0||(props.transferMode&&props.campusWarehouses[i]?.id===props.destinationWarehouseId&&['DESTINATION_PALLET_PICKUP','IOT_CAMERA_IN_SIMULATED','WAITING_RECEIVE_CONFIRM','RECEIVED','MOVE_TO_STORAGE','STORED','COMPLETE'].includes(props.demoState))} demoState={props.demoState} paused={props.demoPaused} accessDoorState={i===0?props.accessDoorState:undefined} accessAlert={i===0 && props.demoState === 'IDLE' ? props.accessAlert : false} onSelectDoor={i===0?props.onSelectDoor:undefined} accessEmployeePhase={i===0?props.accessEmployeePhase:'IDLE'} accessEmployeeName={i===0?props.accessEmployeeName:undefined} onAccessMotionComplete={i===0?props.onAccessMotionComplete:undefined} speedMultiplier={props.speedMultiplier} targetsRef={i===0?targetsRef:undefined} transferMode={props.transferMode}/>)}
+    {props.campusWarehouses.map((site,i)=><Warehouse key={site.id} site={site} index={i} onSelectItem={props.onSelectItem} selectedItemId={selectedId} onSelectZone={props.onSelectZone} selectedZone={props.selectedZone} activeSite={i===0||(props.transferMode&&props.campusWarehouses[i]?.id===props.destinationWarehouseId&&['DESTINATION_PALLET_PICKUP','IOT_CAMERA_IN_SIMULATED','WAITING_RECEIVE_CONFIRM','RECEIVED','MOVE_TO_STORAGE','STORED','COMPLETE'].includes(props.demoState))} demoState={props.demoState} paused={props.demoPaused} accessDoorState={i===0?props.accessDoorState:undefined} accessAlert={i===0 && props.demoState === 'IDLE' ? props.accessAlert : false} onSelectDoor={i===0?props.onSelectDoor:undefined} accessEmployeePhase={i===0?props.accessEmployeePhase:'IDLE'} accessEmployeeName={i===0?props.accessEmployeeName:undefined} onAccessMotionComplete={i===0?props.onAccessMotionComplete:undefined} speedMultiplier={props.speedMultiplier} targetsRef={i===0?targetsRef:undefined} transferMode={props.transferMode} fefoRiskBySku={i===0?props.fefoRiskBySku:undefined}/>)}
     <SurroundingWorld paused={props.demoPaused}/>
     <LogisticsYard/>{idle&&!props.demoPaused&&<YardTraffic enabled/>}
     <ActiveVehicles state={props.demoState} paused={props.demoPaused} runId={props.demoRunId} callback={props.onMotionComplete} product={props.demoProduct} inventory={props.demoInventory} transferMode={props.transferMode} destinationZ={props.transferMode?-Math.max(0,props.campusWarehouses.findIndex(site=>site.id===props.destinationWarehouseId))*28:0} speedMultiplier={props.speedMultiplier} targetsRef={targetsRef}/>
-    <MapControls makeDefault enableRotate enableDamping dampingFactor={.1} panSpeed={1.15} rotateSpeed={0.85} zoomSpeed={1.1} minDistance={7} maxDistance={105} maxPolarAngle={Math.PI/2.12} target={[0,0,props.campusWarehouses.length > 1 ? -14*(props.campusWarehouses.length-1) : 2]}/>
-    <SceneCameraDirector phase={props.accessEmployeePhase ?? 'IDLE'} focus={!!props.accessFocus} demoState={props.demoState} transferMode={props.transferMode} campusCount={props.campusWarehouses.length} targetsRef={targetsRef}/>
+    <MapControls makeDefault enableRotate enableDamping dampingFactor={.075} panSpeed={1.1} rotateSpeed={0.8} zoomSpeed={1.05} minDistance={6.5} maxDistance={96} maxPolarAngle={Math.PI/2.18} target={[0,0,props.campusWarehouses.length > 1 ? -14*(props.campusWarehouses.length-1) : 2]}/>
+    <SceneCameraDirector phase={props.accessEmployeePhase ?? 'IDLE'} focus={!!props.accessFocus} demoState={props.demoState} transferMode={props.transferMode} campusCount={props.campusWarehouses.length} targetsRef={targetsRef} selectedZone={props.selectedZone} selectedItem={props.selectedItem}/>
   </>;
 }
 
 export function WarehouseTwinScene(props: Props) {
-  return <Canvas shadows dpr={1} camera={{position:props.campusWarehouses.length > 1 ? [34,36,22] : [26,24,32],fov:43,near:.1,far:340}} gl={{antialias:true,alpha:false,powerPreference:'high-performance',toneMapping:THREE.ACESFilmicToneMapping,toneMappingExposure:1.02}}>
-    <color attach="background" args={['#dcebf4']}/>
+  return <Canvas shadows={{ type: THREE.PCFSoftShadowMap }} dpr={[1, 1.75]} camera={{position:props.campusWarehouses.length > 1 ? [34,36,22] : [26,24,32],fov:42,near:.1,far:340}} gl={{antialias:true,alpha:false,powerPreference:'high-performance',toneMapping:THREE.ACESFilmicToneMapping,toneMappingExposure:0.96}}>
+    <color attach="background" args={['#dbe5ee']}/>
     <Suspense fallback={null}><Campus props={props}/></Suspense>
   </Canvas>;
 }

@@ -544,7 +544,7 @@ export function PosCatalog({ rows, ready, loading, query, onQuery, onAdd, onAddB
             ✕
           </button>
         </div>
-        <CameraPreview compact onFrameBytes={bytes => { latestEspBytesRef.current = { bytes, at: Date.now() }; }} />
+        <CameraPreview compact scanShape="barcode" onFrameBytes={bytes => { latestEspBytesRef.current = { bytes, at: Date.now() }; }} />
         <div className={`pos-inline-scanner-status${scanTone === 'warn' ? ' is-warn' : ''}`} role="status">
           <span>{scanStatus}</span>
         </div>

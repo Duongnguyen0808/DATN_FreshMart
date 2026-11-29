@@ -359,24 +359,24 @@ function ContainerYardStack({
   corrugatedTex: THREE.CanvasTexture | null;
 }) {
   const containers = [
-    { pos: [0, 1.3, 0] as [number, number, number], color: '#0d9488' },
+    { pos: [0, 1.3, 0] as [number, number, number], color: '#1b5e58' },
     { pos: [2.8, 1.3, 0] as [number, number, number], color: '#334155' },
-    { pos: [5.6, 1.3, 0] as [number, number, number], color: '#c2410c' },
-    { pos: [0, 3.9, 0] as [number, number, number], color: '#1e3a8a' },
-    { pos: [2.8, 3.9, 0] as [number, number, number], color: '#0f766e' },
+    { pos: [5.6, 1.3, 0] as [number, number, number], color: '#9a3412' },
+    { pos: [0, 3.9, 0] as [number, number, number], color: '#1e3a5f' },
+    { pos: [2.8, 3.9, 0] as [number, number, number], color: '#2b4c59' },
     { pos: [0, 1.3, 7.2] as [number, number, number], color: '#475569' },
-    { pos: [2.8, 1.3, 7.2] as [number, number, number], color: '#0d9488' },
+    { pos: [2.8, 1.3, 7.2] as [number, number, number], color: '#1b5e58' },
   ];
   return (
     <group position={position}>
       {containers.map((c, idx) => (
-        <mesh key={`cy-${idx}`} position={c.pos}>
+        <mesh key={`cy-${idx}`} position={c.pos} castShadow receiveShadow>
           <boxGeometry args={[2.45, 2.55, 6.1]} />
           <meshStandardMaterial
             color={c.color}
             map={corrugatedTex ?? undefined}
-            roughness={0.55}
-            metalness={0.28}
+            roughness={0.52}
+            metalness={0.34}
           />
         </mesh>
       ))}
@@ -698,21 +698,21 @@ export function SurroundingWorld({ paused }: { paused: boolean }) {
       {/* Nền cỏ xanh bao quanh toàn khu công nghiệp logistics */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.078, -15]} receiveShadow>
         <planeGeometry args={[460, 460]} />
-        <meshStandardMaterial color="#b7ccb2" map={grassTex ?? undefined} roughness={0.96} />
+        <meshStandardMaterial color="#9eb299" map={grassTex ?? undefined} roughness={0.96} />
       </mesh>
 
       {/* Sân bê tông mở rộng cho khu kho phụ trợ Đông & Tây */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[50, -0.064, -14]} receiveShadow>
         <planeGeometry args={[52, 136]} />
-        <meshStandardMaterial color="#cfd8dc" map={concreteTex ?? undefined} roughness={0.92} />
+        <meshStandardMaterial color="#b9c3ca" map={concreteTex ?? undefined} roughness={0.88} />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-48, -0.064, -14]} receiveShadow>
         <planeGeometry args={[48, 136]} />
-        <meshStandardMaterial color="#cfd8dc" map={concreteTex ?? undefined} roughness={0.92} />
+        <meshStandardMaterial color="#b9c3ca" map={concreteTex ?? undefined} roughness={0.88} />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.064, -84]} receiveShadow>
         <planeGeometry args={[146, 36]} />
-        <meshStandardMaterial color="#cfd8dc" map={concreteTex ?? undefined} roughness={0.92} />
+        <meshStandardMaterial color="#b9c3ca" map={concreteTex ?? undefined} roughness={0.88} />
       </mesh>
 
       {/* Đường trục chính kéo dài & đại lộ phía Nam */}

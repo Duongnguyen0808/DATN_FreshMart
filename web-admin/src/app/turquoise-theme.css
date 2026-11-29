@@ -2398,12 +2398,21 @@
     image-rendering: auto !important;
     filter: contrast(1.04) brightness(1.02) saturate(1.04) !important;
   }
-  body.retail-ui .li-camera-preview.is-compact .li-camera-target {
-    width: 66% !important;
-    height: 62% !important;
-    border: 2px solid #2dd4bf !important;
-    border-radius: 10px !important;
-    box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.28) !important;
+  body.retail-ui .li-camera-preview.is-compact .li-camera-target.is-qr {
+    width: auto !important;
+    height: 68% !important;
+    aspect-ratio: 1 / 1 !important;
+    border: 2.5px solid #2dd4bf !important;
+    border-radius: 12px !important;
+    box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.32) !important;
+  }
+  body.retail-ui .li-camera-preview.is-compact .li-camera-target.is-barcode {
+    width: 84% !important;
+    height: auto !important;
+    aspect-ratio: 2.4 / 1 !important;
+    border: 2.5px solid #38bdf8 !important;
+    border-radius: 9px !important;
+    box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.32) !important;
   }
   body.retail-ui .li-camera-preview.is-compact .li-camera-foot {
     width: 100% !important;
