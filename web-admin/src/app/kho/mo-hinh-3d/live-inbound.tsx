@@ -17,7 +17,7 @@ import { createFefoRiskTransfer, getFefoExpiryRisks, type FefoExpiryRiskItem } f
 import { createTransfer, dispatchTransfer, getTransfer, getTransfers, receiveTransfer, type Transfer } from '../../../lib/transfers-api';
 import type { IotEvent } from '../../../lib/iot-api';
 import { subscribeIotEvents, subscribeInventoryUpdates } from '../../../lib/iot-realtime';
-import type { DemoState } from './warehouse-twin-scene';
+import { getWarehouseIdentityColor, type DemoState } from './warehouse-twin-scene';
 import { useWarehouseDoor, WarehouseCardStaffModal, WarehouseAccessCompleteModal, type AccessKind, type AccessPhase } from './warehouse-door-experience';
 const WarehouseTwinScene = dynamic(() => import('./warehouse-twin-scene').then(m => m.WarehouseTwinScene), { ssr: false, loading: () => <p>Đang tải mô hình minh họa…</p> });
 import './live-inbound.css';
@@ -82,7 +82,7 @@ const NEXT_ON_MOTION: Record<DemoFlow, Partial<Record<DemoState, DemoState>>> = 
 // Timed transitions for states without a movement of their own.
 const NEXT_ON_TIMER: Record<DemoFlow, Partial<Record<DemoState, [DemoState, number]>>> = {
   inbound: { GOODS_RECEIVED: ['MOVE_TO_STORAGE', 1000], STORED: ['COMPLETE', 1000] },
-  transfer: { IOT_CAMERA_OUT_SIMULATED: ['FORKLIFT_DELIVER_TO_TRUCK', 800], DISPATCHED: ['IN_TRANSIT', 700], RECEIVED: ['MOVE_TO_STORAGE', 800], STORED: ['COMPLETE', 1000] },
+  transfer: { IOT_CAMERA_OUT_SIMULATED: ['WAITING_DISPATCH_CONFIRM', 650], DISPATCHED: ['IN_TRANSIT', 700], RECEIVED: ['MOVE_TO_STORAGE', 800], STORED: ['COMPLETE', 1000] },
 };
 
 function uint8ToBase64DataUrl(bytes: Uint8Array): string {
@@ -128,6 +128,7 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
   const [motion, setMotion] = useState<DemoState>('IDLE'), [run, setRun] = useState(0), [movingEvent, setMovingEvent] = useState<IotEvent | null>(null);
   motionRef.current = motion;
   const [queue, setQueue] = useState<IotEvent[]>([]), [selected, setSelected] = useState<Inventory | null>(null), [zone, setZone] = useState('overview');
+  const [focusedWarehouseId, setFocusedWarehouseId] = useState('');
   // Inbound waits for a real camera-code event; transfer remains a simulated visualization.
   const [flow, setFlow] = useState<DemoFlow>('inbound'), [destId, setDestId] = useState(''), [transferSkuId, setTransferSkuId] = useState('');
   const [transferQty, setTransferQty] = useState(5);
@@ -295,7 +296,7 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
   }, [section, motion, prepared, warehouseId]);
   const onMotionComplete = (state: DemoState) => {
     if (flow === 'transfer' && state === 'TRANSFER_LOADING_TRUCK') {
-      setMotion(activeTransfer ? 'WAITING_DISPATCH_CONFIRM' : 'DISPATCHED');
+      setMotion('DISPATCHED');
       return;
     }
     if (flow === 'transfer' && state === 'IOT_CAMERA_IN_SIMULATED') {
@@ -343,8 +344,8 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
           via === 'camera' ? 'Quét QR xuất kho qua ESP32-CAM tại mô hình 3D' : 'Xác nhận xuất kho trên mô hình 3D',
         );
         setActiveTransfer(updated);
-        setNotice(`Đã quét xuất kho phiếu ${updated.code}. Xe vận chuyển sang ${updated.destinationWarehouse.name}.`);
-        setMotion('DISPATCHED');
+        setNotice(`Đã quét xuất kho phiếu ${updated.code}. Xe nâng đang đưa pallet lên xe tải sang ${updated.destinationWarehouse.name}.`);
+        setMotion('FORKLIFT_DELIVER_TO_TRUCK');
         void refresh(updated.sourceWarehouseId);
       } else if (motionRef.current === 'WAITING_RECEIVE_CONFIRM') {
         const updated = await receiveTransfer(activeTransfer.id, {
@@ -605,6 +606,18 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
     return map;
   }, [fefoRisks, warehouseId]);
   const rackItems = useMemo(() => stocked.slice(0, 9), [stocked]);
+  const warehouseColorMap = useMemo(() => {
+    const sorted = [...warehouses].sort((a, b) => (a.code || a.id).localeCompare(b.code || b.id));
+    const map: Record<string, string> = {};
+    sorted.forEach((w, idx) => {
+      map[w.id] = getWarehouseIdentityColor({ id: w.id, code: w.code, storeId: w.store.id, storeName: w.store.name }, idx);
+    });
+    return map;
+  }, [warehouses]);
+  const handleSelectWarehouse = useCallback((id: string) => {
+    setFocusedWarehouseId(id);
+    setZone('warehouse');
+  }, []);
   const campusWarehouses = useMemo(() => {
     if (!warehouse) return [];
     return [
@@ -613,14 +626,16 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
         .filter(w => w.id !== warehouse.id)
         .sort((a, b) => Number(b.id === destId && flow === 'transfer') - Number(a.id === destId && flow === 'transfer'))
         .slice(0, 2),
-    ].map(w => ({
+    ].map((w, idx) => ({
       id: w.id,
       name: w.name,
       code: w.code,
+      storeId: w.store.id,
       storeName: w.store.name,
+      color: warehouseColorMap[w.id] ?? getWarehouseIdentityColor({ id: w.id, code: w.code, storeId: w.store.id, storeName: w.store.name }, idx),
       items: w.id === warehouse.id ? stocked : flow === 'transfer' && w.id === destId ? destItems.filter(i => i.onHand > 0) : campusStock[w.id] ?? [],
     }));
-  }, [warehouse, warehouses, destId, flow, stocked, destItems, campusStock]);
+  }, [warehouse, warehouses, warehouseColorMap, destId, flow, stocked, destItems, campusStock]);
   const demoProduct = useMemo(() => {
     if (flow === 'transfer') {
       return (
@@ -1115,19 +1130,19 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
           </ol>
         </div>
         <div className="live-scene">
-          {warehouse && <WarehouseTwinScene key={`${flow}-${warehouseId}-${flow === 'transfer' ? destId : ''}`} demoRunId={run} onMotionComplete={onMotionComplete} warehouseName={warehouse.name}
+          {warehouse && <WarehouseTwinScene key={section} demoRunId={run} onMotionComplete={onMotionComplete} warehouseName={warehouse.name}
             accessDoorState={access.door?.state ?? 'UNKNOWN'} accessAlert={access.activeAlerts.length > 0}
             accessFocus={!!accessKind || doorInspector} accessEmployeePhase={accessKind || doorInspector ? access.phase : 'IDLE'} accessEmployeeName={access.lastAccess?.employee?.name ?? access.monitor.cards[0]?.employee.name} onAccessMotionComplete={access.motionComplete} onSelectDoor={() => setDoorInspector(true)}
             destinationWarehouseId={flow === 'transfer' ? destId : ''}
             campusWarehouses={campusWarehouses}
-            transferMode={flow === 'transfer'} items={rackItems} selectedItem={selected} onSelectItem={setSelected} selectedZone={zone} onSelectZone={setZone} demoState={motion} demoPaused={paused} fefoRiskBySku={fefoRiskBySku}
+            transferMode={flow === 'transfer'} items={rackItems} selectedItem={selected} onSelectItem={setSelected} selectedZone={zone} onSelectZone={setZone} selectedWarehouseId={focusedWarehouseId || warehouseId} onSelectWarehouse={handleSelectWarehouse} demoState={motion} demoPaused={paused} fefoRiskBySku={fefoRiskBySku}
             demoProduct={demoProduct}
             demoInventory={flow === 'transfer' ? transferItem : movingStock} speedMultiplier={speedMultiplier}/>}
           <div className="live-scene-status" aria-live="polite">
             <span className={`li-dot ${running ? 'on' : ''}`} /><div><span className={`li-flow-tag ${accessKind ? access.phase === 'ALERT' ? 'alert' : 'access' : flow}`}>{accessKind ? `IOT · ${ACCESS_NAMES[accessKind].toUpperCase()}` : flow === 'inbound' ? 'LUỒNG 1 · NHẬP HÀNG' : 'LUỒNG CHUYỂN HÀNG'}</span><strong>{motionLabel}</strong><small>{motionHint}{!accessKind && queue.length > 0 && ` · ${queue.length} kiện chờ hiển thị`}</small></div>
           </div>
           <div className="live-demo-controls">
-            {!accessKind && motion === 'WAITING_DISPATCH_CONFIRM' && <button disabled={transferBusy} onClick={() => { if (activeTransfer) void confirmTransferStep('manual'); else setMotion('DISPATCHED'); }}>{transferBusy ? 'Đang xử lý…' : 'Xác nhận xuất kho'}</button>}
+            {!accessKind && motion === 'WAITING_DISPATCH_CONFIRM' && <button disabled={transferBusy} onClick={() => { if (activeTransfer) void confirmTransferStep('manual'); else setMotion('FORKLIFT_DELIVER_TO_TRUCK'); }}>{transferBusy ? 'Đang xử lý…' : 'Xác nhận xuất kho'}</button>}
             {!accessKind && motion === 'WAITING_RECEIVE_CONFIRM' && <button disabled={transferBusy} onClick={() => { if (activeTransfer) void confirmTransferStep('manual'); else setMotion('RECEIVED'); }}>{transferBusy ? 'Đang xử lý…' : 'Xác nhận nhận hàng'}</button>}
             {accessKind && access.phase === 'WAITING_REAL' && <button disabled={access.busy} onClick={() => void access.start(accessKind, undefined, true)}>Chạy mô phỏng ngay</button>}
             {!running && <button disabled={!warehouseId || (accessKind ? !access.canSimulate : flow === 'inbound' && (!canReceive || queue.length > 0))} onClick={startDemo}>▶ {(accessKind ? access.phase : motion) === 'COMPLETE' ? 'Chạy lại' : 'Chạy demo'}</button>}
@@ -1159,7 +1174,23 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
               <button type="button" className="li-close" aria-label="Bỏ chọn" onClick={() => setSelected(null)}>×</button>
             </div>
           )}
-          <div className="li-legend"><span><i className="rx" />Cổng nhận</span><span><i className="tx" />Cổng xuất</span><span>Kệ minh họa · tồn theo kho/SKU từ backend</span><span>Kéo để xoay · cuộn để zoom · bấm thùng để xem</span></div>
+          <div className="li-legend">
+            {campusWarehouses.map((site, i) => (
+              <button
+                key={site.id}
+                type="button"
+                className={`li-branch-chip${(focusedWarehouseId || warehouseId) === site.id ? ' active' : ''}`}
+                onClick={() => handleSelectWarehouse(site.id)}
+                title={`Xem ${site.name} (${site.storeName})`}
+              >
+                <i style={{ background: site.color ?? getWarehouseIdentityColor(site, i) }} />
+                <span>{site.storeName}</span>
+              </button>
+            ))}
+            <span><i className="rx" />Cổng nhận</span>
+            <span><i className="tx" />Cổng xuất</span>
+            <span>Kéo để xoay · cuộn để zoom · bấm thùng hoặc kho để xem</span>
+          </div>
         </div>
             <WarehouseCardStaffModal
           isOpen={staffModalOpen}

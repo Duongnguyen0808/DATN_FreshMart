@@ -5,8 +5,9 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { createForklift } from '../../../vendor/waretrack/models/forklift.js';
 import { createPallet } from '../../../vendor/waretrack/models/pallet.js';
-import { createCharger, createContainer, createFence, createGuardBooth, createParkingBay, createTree } from '../../../vendor/waretrack/models/props.js';
+import { createCharger, createContainer, createFence, createGuardBooth, createParkingBay } from '../../../vendor/waretrack/models/props.js';
 import { createTruck } from '../../../vendor/waretrack/models/truck.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const ROAD_CENTER_X = 18;
 export const ROAD_WIDTH = 8;
@@ -35,24 +36,31 @@ export function createYardCircuit() {
   return path;
 }
 
-/** Spins cached model wheels from actual displacement, including reverse motion. */
+/** Spins cached model wheels from actual displacement, including reverse motion (zero per-frame allocs). */
 export function useRollingWheels(model: THREE.Group, scale = 1) {
-  const previous = useRef<THREE.Vector3 | null>(null);
+  const hasPrev = useRef(false);
+  const prevPos = useMemo(() => new THREE.Vector3(), []);
   const position = useMemo(() => new THREE.Vector3(), []);
+  const delta = useMemo(() => new THREE.Vector3(), []);
   const forward = useMemo(() => new THREE.Vector3(), []);
   const rotation = useMemo(() => new THREE.Quaternion(), []);
   useFrame(() => {
     model.getWorldPosition(position);
-    if (previous.current) {
+    if (hasPrev.current) {
       model.getWorldQuaternion(rotation);
       forward.set(0, 0, 1).applyQuaternion(rotation);
-      const distance = forward.dot(position.clone().sub(previous.current));
-      if (Math.abs(distance) < 2) for (const wheel of model.userData.wheels as THREE.Mesh[]) {
-        wheel.rotation.x += distance / (wheel.userData.radius * scale);
+      delta.copy(position).sub(prevPos);
+      const distance = forward.dot(delta);
+      if (Math.abs(distance) < 2) {
+        const wheels = model.userData.wheels as THREE.Mesh[];
+        for (let i = 0; i < wheels.length; i++) {
+          const wheel = wheels[i]!;
+          wheel.rotation.x += distance / (wheel.userData.radius * scale);
+        }
       }
     }
-    if (!previous.current) previous.current = new THREE.Vector3();
-    previous.current.copy(position);
+    hasPrev.current = true;
+    prevPos.copy(position);
   });
 }
 
@@ -140,6 +148,152 @@ export function packagingFor(name: string): 'cardboard' | 'blue' | 'white' {
   return 'cardboard';
 }
 
+const YARD_TREE_Z = [-55, -45, -37, -29, -19, -11, -1, 8, 16, 23];
+const YARD_TREE_GREENS = ['#2f6840', '#3a7a4a', '#468a57', '#265936'];
+const YARD_LAMP_Z = [-48, -24, 0, 22];
+const HEDGE_PLANTER_Z = [-36, -12, 12];
+
+function InstancedYardTrees() {
+  const trunkRef = useRef<THREE.InstancedMesh>(null);
+  const canopyRef = useRef<THREE.InstancedMesh>(null);
+  const parts = useMemo(() => {
+    const trunk = new THREE.CylinderGeometry(0.11, 0.18, 2.3, 6).translate(0, 1.15, 0);
+    const lobes = [
+      new THREE.DodecahedronGeometry(1.02, 0).translate(0, 2.75, 0),
+      new THREE.DodecahedronGeometry(0.65, 0).translate(0.45, 2.45, 0.3),
+      new THREE.DodecahedronGeometry(0.62, 0).translate(-0.42, 2.5, -0.25),
+    ];
+    const canopy = mergeGeometries(lobes, false);
+    lobes.forEach(g => g.dispose());
+    return { trunk, canopy };
+  }, []);
+  const trunkMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#6b4f3a', roughness: 0.92 }), []);
+  const canopyMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0 }), []);
+  const count = YARD_TREE_Z.length * 2;
+  useEffect(() => {
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    if (!trunkRef.current || !canopyRef.current) return;
+    let idx = 0;
+    YARD_TREE_Z.forEach((z, i) => {
+      const specs: [number, number][] = [[-20.5, 1.15], [23.5, 1.0]];
+      specs.forEach(([x, baseScale], sideIdx) => {
+        const s = baseScale * (0.94 + ((i + sideIdx * 3) % 5) * 0.035);
+        dummy.position.set(x, -0.055, z);
+        dummy.rotation.set(0, ((i * 7 + sideIdx) % 12) * 0.52, 0);
+        dummy.scale.setScalar(s);
+        dummy.updateMatrix();
+        trunkRef.current!.setMatrixAt(idx, dummy.matrix);
+        canopyRef.current!.setMatrixAt(idx, dummy.matrix);
+        color.set(YARD_TREE_GREENS[(i + sideIdx) % YARD_TREE_GREENS.length]!);
+        canopyRef.current!.setColorAt(idx, color);
+        idx++;
+      });
+    });
+    trunkRef.current.instanceMatrix.needsUpdate = true;
+    canopyRef.current.instanceMatrix.needsUpdate = true;
+    if (canopyRef.current.instanceColor) canopyRef.current.instanceColor.needsUpdate = true;
+  }, []);
+  useEffect(() => () => {
+    parts.trunk.dispose();
+    parts.canopy.dispose();
+    trunkMat.dispose();
+    canopyMat.dispose();
+  }, [parts, trunkMat, canopyMat]);
+  return (
+    <group>
+      <instancedMesh ref={trunkRef} args={[parts.trunk, trunkMat, count]} />
+      <instancedMesh ref={canopyRef} args={[parts.canopy, canopyMat, count]} castShadow receiveShadow />
+    </group>
+  );
+}
+
+function InstancedYardLampsAndHedges() {
+  const poleRef = useRef<THREE.InstancedMesh>(null);
+  const armRef = useRef<THREE.InstancedMesh>(null);
+  const bulbRef = useRef<THREE.InstancedMesh>(null);
+  const planterRef = useRef<THREE.InstancedMesh>(null);
+  const soilRef = useRef<THREE.InstancedMesh>(null);
+  const shrubRef = useRef<THREE.InstancedMesh>(null);
+
+  useEffect(() => {
+    const dummy = new THREE.Object3D();
+    const c = new THREE.Color();
+    YARD_LAMP_Z.forEach((z, i) => {
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.position.set(23, 2.65, z);
+      dummy.updateMatrix();
+      poleRef.current?.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(22.35, 5.25, z);
+      dummy.updateMatrix();
+      armRef.current?.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(21.8, 5.19, z);
+      dummy.updateMatrix();
+      bulbRef.current?.setMatrixAt(i, dummy.matrix);
+    });
+    if (poleRef.current) poleRef.current.instanceMatrix.needsUpdate = true;
+    if (armRef.current) armRef.current.instanceMatrix.needsUpdate = true;
+    if (bulbRef.current) bulbRef.current.instanceMatrix.needsUpdate = true;
+
+    let sIdx = 0;
+    HEDGE_PLANTER_Z.forEach((z) => {
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.position.set(-20, 0.1, z);
+      dummy.updateMatrix();
+      const pIdx = HEDGE_PLANTER_Z.indexOf(z);
+      planterRef.current?.setMatrixAt(pIdx, dummy.matrix);
+      dummy.position.set(-20, 0.3, z);
+      dummy.updateMatrix();
+      soilRef.current?.setMatrixAt(pIdx, dummy.matrix);
+      [-1.5, -0.5, 0.5, 1.5].forEach((pz) => {
+        dummy.position.set(-20, 0.62, z + pz);
+        dummy.updateMatrix();
+        shrubRef.current?.setMatrixAt(sIdx, dummy.matrix);
+        c.set(pz > 0 ? '#3a7a4a' : '#2f6840');
+        shrubRef.current?.setColorAt(sIdx, c);
+        sIdx++;
+      });
+    });
+    if (planterRef.current) planterRef.current.instanceMatrix.needsUpdate = true;
+    if (soilRef.current) soilRef.current.instanceMatrix.needsUpdate = true;
+    if (shrubRef.current) {
+      shrubRef.current.instanceMatrix.needsUpdate = true;
+      if (shrubRef.current.instanceColor) shrubRef.current.instanceColor.needsUpdate = true;
+    }
+  }, []);
+
+  return (
+    <group>
+      <instancedMesh ref={poleRef} args={[undefined, undefined, YARD_LAMP_Z.length]} castShadow>
+        <cylinderGeometry args={[0.07, 0.12, 5.3, 8]} />
+        <meshStandardMaterial color="#475569" metalness={0.45} roughness={0.45} />
+      </instancedMesh>
+      <instancedMesh ref={armRef} args={[undefined, undefined, YARD_LAMP_Z.length]}>
+        <boxGeometry args={[1.4, 0.08, 0.1]} />
+        <meshStandardMaterial color="#475569" />
+      </instancedMesh>
+      <instancedMesh ref={bulbRef} args={[undefined, undefined, YARD_LAMP_Z.length]}>
+        <boxGeometry args={[0.7, 0.1, 0.3]} />
+        <meshStandardMaterial color="#f8fafc" emissive="#f1dca3" emissiveIntensity={0.35} />
+      </instancedMesh>
+      <instancedMesh ref={planterRef} args={[undefined, undefined, HEDGE_PLANTER_Z.length]} receiveShadow>
+        <boxGeometry args={[2.7, 0.32, 4.6]} />
+        <meshStandardMaterial color="#cbd5e1" roughness={0.88} />
+      </instancedMesh>
+      <instancedMesh ref={soilRef} args={[undefined, undefined, HEDGE_PLANTER_Z.length]}>
+        <boxGeometry args={[2.45, 0.15, 4.35]} />
+        <meshStandardMaterial color="#475c49" roughness={0.92} />
+      </instancedMesh>
+      <instancedMesh ref={shrubRef} args={[undefined, undefined, HEDGE_PLANTER_Z.length * 4]} castShadow>
+        <sphereGeometry args={[0.65, 10, 8]} />
+        <meshStandardMaterial color="#ffffff" roughness={0.88} />
+      </instancedMesh>
+    </group>
+  );
+}
+
 /** Decorative equipment only; warehouse inventory continues to come from the API. */
 export function LogisticsYard() {
   const assets = useMemo(() => {
@@ -154,7 +308,7 @@ export function LogisticsYard() {
       place(createCharger(), 12.5, z + 7, 0.8, -Math.PI / 2);
     });
     [[26.5, -25], [26.5, -7], [-26.5, -43], [-26.5, -7]].forEach(([x, z], i) => {
-      place(createContainer({ color: i % 2 ? 0x1e5f5b : 0x3b515e, label: 'FRESHMART', length: 6.1 }), x, z, 0.95, Math.PI / 2);
+      place(createContainer({ color: i % 2 ? 0x475569 : 0x52606d, label: 'FRESHMART', length: 6.1 }), x, z, 0.95, Math.PI / 2);
     });
     place(createGuardBooth({ barrier: false }), -13.7, 15, 0.75);
     const perimeter = createFence(78, { height: 1.8 });
@@ -166,10 +320,6 @@ export function LogisticsYard() {
       bay.position.set(12.2, -0.08, z);
       result.push(bay);
     });
-    [-55, -45, -37, -29, -19, -11, -1, 8, 16, 23].forEach((z, i) => {
-      place(createTree({ size: 1.15, seed: i + 31 }), -20.5, z);
-      place(createTree({ size: 1, seed: i + 51 }), 23.5, z);
-    });
     return result;
   }, []);
   useEffect(() => () => {
@@ -180,15 +330,7 @@ export function LogisticsYard() {
   }, [assets]);
   return <group>
     {assets.map((object, index) => <primitive key={index} object={object} dispose={null} />)}
-    {[-48, -24, 0, 22].map(z => <group key={z} position={[23, 0, z]}>
-      <mesh position={[0, 2.65, 0]} castShadow><cylinderGeometry args={[.07, .12, 5.3, 8]} /><meshStandardMaterial color="#52676c" metalness={.45} /></mesh>
-      <mesh position={[-.65, 5.25, 0]} castShadow><boxGeometry args={[1.4, .08, .1]} /><meshStandardMaterial color="#52676c" /></mesh>
-      <mesh position={[-1.2, 5.19, 0]}><boxGeometry args={[.7, .1, .3]} /><meshStandardMaterial color="#f4e4ba" emissive="#f1dca3" emissiveIntensity={.4} /></mesh>
-    </group>)}
-    {[-36, -12, 12].map(z => <group key={z} position={[-20, .1, z]}>
-      <mesh receiveShadow><boxGeometry args={[2.7, .32, 4.6]} /><meshStandardMaterial color="#d4dcd8" roughness={.88} /></mesh>
-      <mesh position={[0, .2, 0]}><boxGeometry args={[2.45, .15, 4.35]} /><meshStandardMaterial color="#4f7556" roughness={.92} /></mesh>
-      {[-1.5, -.5, .5, 1.5].map(pz => <mesh key={pz} position={[0, .52, pz]} castShadow><sphereGeometry args={[.65, 12, 10]} /><meshStandardMaterial color={pz > 0 ? '#59986b' : '#478259'} roughness={.88} /></mesh>)}
-    </group>)}
+    <InstancedYardTrees />
+    <InstancedYardLampsAndHedges />
   </group>;
 }

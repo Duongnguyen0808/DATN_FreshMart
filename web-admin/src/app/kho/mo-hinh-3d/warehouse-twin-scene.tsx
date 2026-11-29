@@ -1,8 +1,8 @@
 'use client';
 
-import { Fragment, memo, Suspense, useEffect, useMemo, useRef } from 'react';
+import { Fragment, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Billboard, ContactShadows, Environment, Lightformer, MapControls, Text } from '@react-three/drei';
+import { Billboard, Environment, Lightformer, MapControls, Text } from '@react-three/drei';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Inventory } from '../../../lib/inventory-api';
@@ -42,12 +42,30 @@ type SceneTargets = {
 
 export type DemoState = 'IDLE' | 'TRUCK_APPROACHING' | 'TRUCK_DOCKING' | 'DOCKED' | 'TRUCK_UNLOADING' | 'WORKER_APPROACHING' | 'FORKLIFT_TO_TRUCK' | 'PALLET_UNLOADING' | 'IOT_CAMERA_SIMULATED' | 'WAITING_CONFIRMATION' | 'GOODS_RECEIVED' | 'MOVE_TO_STORAGE' | 'STORED' | 'TRANSFER_PREPARING' | 'FORKLIFT_PICKUP' | 'MOVE_TO_OUTBOUND' | 'IOT_CAMERA_OUT_SIMULATED' | 'FORKLIFT_DELIVER_TO_TRUCK' | 'TRANSFER_LOADING_TRUCK' | 'WAITING_DISPATCH_CONFIRM' | 'DISPATCHED' | 'IN_TRANSIT' | 'DESTINATION_ARRIVAL' | 'DESTINATION_PALLET_PICKUP' | 'IOT_CAMERA_IN_SIMULATED' | 'WAITING_RECEIVE_CONFIRM' | 'RECEIVED' | 'COMPLETE';
 export type FefoRiskStatus = { severity: 'EXPIRED' | 'WARNING'; daysRemaining: number };
-type Site = { id: string; name: string; code: string; storeName: string; items: Inventory[] };
+export const WAREHOUSE_BRANCH_PALETTE = ['#0D9488', '#2563EB', '#D97706'] as const;
+export function getWarehouseIdentityColor(
+  site: { id?: string; code?: string; storeId?: string; storeName?: string; color?: string },
+  fallbackIndex = 0,
+): string {
+  if (site.color) return site.color;
+  const code = (site.code ?? '').toUpperCase();
+  const storeName = (site.storeName ?? '').toLowerCase();
+  if (code.includes('001') || storeName.includes('ba đình') || storeName.includes('ba dinh')) return '#0D9488';
+  if (code.includes('002') || storeName.includes('hải châu') || storeName.includes('hai chau')) return '#2563EB';
+  if (code.includes('003') || storeName.includes('quận 1') || storeName.includes('quan 1')) return '#D97706';
+  const key = site.storeId || site.id || code;
+  if (!key) return WAREHOUSE_BRANCH_PALETTE[fallbackIndex % WAREHOUSE_BRANCH_PALETTE.length]!;
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  return WAREHOUSE_BRANCH_PALETTE[hash % WAREHOUSE_BRANCH_PALETTE.length]!;
+}
+type Site = { id: string; name: string; code: string; storeId?: string; storeName: string; color?: string; items: Inventory[] };
 type Props = {
   demoRunId: number; onMotionComplete: (state: DemoState) => void; warehouseName: string;
   destinationWarehouseId: string; campusWarehouses: Site[]; transferMode: boolean; items: Inventory[];
   selectedItem: Inventory | null; onSelectItem: (item: Inventory) => void; selectedZone: string;
-  onSelectZone: (zone: string) => void; demoState: DemoState; demoPaused: boolean;
+  onSelectZone: (zone: string) => void; selectedWarehouseId?: string; onSelectWarehouse?: (id: string) => void;
+  demoState: DemoState; demoPaused: boolean;
   demoProduct: { code: string; name: string; unit: string } | null; demoInventory?: Inventory;
   fefoRiskBySku?: Record<string, FefoRiskStatus>;
   accessDoorState?: 'OPEN' | 'CLOSED' | 'UNKNOWN'; accessAlert?: boolean;
@@ -92,40 +110,61 @@ function dampAngle(current: number, target: number, lambda: number, delta: numbe
   const diff = Math.atan2(Math.sin(target-current), Math.cos(target-current));
   return current + diff*(1-Math.exp(-lambda*delta));
 }
-/** Smooth, clearance-conscious turns and distance-based motion. */
-function sampleRoute(points: [number, number][], progress: number, corner = .4) {
-  if (points.length < 2) return { x: points[0]?.[0] ?? 0, z: points[0]?.[1] ?? 0, dx: 0, dz: -1 };
+type CachedSpline = { path: THREE.Vector3[]; lengths: number[]; total: number };
+const ROUTE_SPLINE_CACHE = new WeakMap<[number, number][], Map<number, CachedSpline>>();
+const TMP_P = new THREE.Vector3();
+const TMP_REAR = new THREE.Vector3();
+const TMP_FRONT = new THREE.Vector3();
+
+function getCachedSpline(points: [number, number][], corner: number): CachedSpline {
+  let byCorner = ROUTE_SPLINE_CACHE.get(points);
+  if (!byCorner) {
+    byCorner = new Map();
+    ROUTE_SPLINE_CACHE.set(points, byCorner);
+  }
+  const existing = byCorner.get(corner);
+  if (existing) return existing;
+
   const path: THREE.Vector3[] = [new THREE.Vector3(points[0][0], 0, points[0][1])];
   for (let i = 1; i < points.length - 1; i++) {
     const prev = new THREE.Vector3(points[i - 1][0], 0, points[i - 1][1]);
     const turn = new THREE.Vector3(points[i][0], 0, points[i][1]);
     const next = new THREE.Vector3(points[i + 1][0], 0, points[i + 1][1]);
-    const radius = Math.min(corner, prev.distanceTo(turn) * .32, next.distanceTo(turn) * .32);
+    const radius = Math.min(corner, prev.distanceTo(turn) * 0.32, next.distanceTo(turn) * 0.32);
     const before = turn.clone().add(prev.clone().sub(turn).normalize().multiplyScalar(radius));
     const after = turn.clone().add(next.clone().sub(turn).normalize().multiplyScalar(radius));
     path.push(before);
     for (let s = 1; s <= 6; s++) {
       const t = s / 6;
-      path.push(before.clone().multiplyScalar((1-t)*(1-t)).add(turn.clone().multiplyScalar(2*(1-t)*t)).add(after.clone().multiplyScalar(t*t)));
+      path.push(before.clone().multiplyScalar((1 - t) * (1 - t)).add(turn.clone().multiplyScalar(2 * (1 - t) * t)).add(after.clone().multiplyScalar(t * t)));
     }
   }
   path.push(new THREE.Vector3(points.at(-1)![0], 0, points.at(-1)![1]));
   const lengths = [0];
   for (let i = 1; i < path.length; i++) lengths.push(lengths[i - 1] + path[i].distanceTo(path[i - 1]));
-  const total = lengths.at(-1)!;
-  const atDistance = (distance: number) => {
-    const target = THREE.MathUtils.clamp(distance, 0, total);
-    let i = 1;
-    while (i < lengths.length - 1 && lengths[i] < target) i++;
-    const t = (target - lengths[i - 1]) / Math.max(.0001, lengths[i] - lengths[i - 1]);
-    return path[i - 1].clone().lerp(path[i], t);
-  };
-  const target = THREE.MathUtils.clamp(progress, 0, 1) * total;
-  const p = atDistance(target);
-  // WareTrack uses a short axle chord for heading, which prevents the body snapping at each waypoint.
-  const rear = atDistance(target - .42), front = atDistance(target + .42);
-  const chord = front.sub(rear).normalize();
-  return { x: p.x, z: p.z, dx: chord.x, dz: chord.z };
+  const built: CachedSpline = { path, lengths, total: lengths.at(-1)! };
+  byCorner.set(corner, built);
+  return built;
+}
+
+function evalSplineDistance(spline: CachedSpline, distance: number, out: THREE.Vector3) {
+  const target = THREE.MathUtils.clamp(distance, 0, spline.total);
+  let i = 1;
+  while (i < spline.lengths.length - 1 && spline.lengths[i] < target) i++;
+  const t = (target - spline.lengths[i - 1]) / Math.max(0.0001, spline.lengths[i] - spline.lengths[i - 1]);
+  out.copy(spline.path[i - 1]!).lerp(spline.path[i]!, t);
+}
+
+/** Smooth, clearance-conscious turns and distance-based motion (zero per-frame allocations). */
+function sampleRoute(points: [number, number][], progress: number, corner = .4) {
+  if (points.length < 2) return { x: points[0]?.[0] ?? 0, z: points[0]?.[1] ?? 0, dx: 0, dz: -1 };
+  const spline = getCachedSpline(points, corner);
+  const target = THREE.MathUtils.clamp(progress, 0, 1) * spline.total;
+  evalSplineDistance(spline, target, TMP_P);
+  evalSplineDistance(spline, target - 0.42, TMP_REAR);
+  evalSplineDistance(spline, target + 0.42, TMP_FRONT);
+  TMP_FRONT.sub(TMP_REAR).normalize();
+  return { x: TMP_P.x, z: TMP_P.z, dx: TMP_FRONT.x, dz: TMP_FRONT.z };
 }
 
 function Label({ children, position, color = '#0f172a', bg = '#ffffff', border = '#0f766e', size = .22 }: { children: string; position: [number,number,number]; color?: string; bg?: string; border?: string; size?: number }) {
@@ -224,67 +263,194 @@ function getSharedRackBoxMats() {
   return sharedRackBoxMats;
 }
 
-const Rack = memo(function Rack({
-  x,
-  z,
-  items,
+type RackBoxBucket = 'cardboard' | 'cardboardDark' | 'blue' | 'white' | 'selected';
+const RACK_BOX_BUCKETS: RackBoxBucket[] = ['cardboard', 'cardboardDark', 'blue', 'white', 'selected'];
+const RACK_ROWS = [-3, 0.5] as const;
+const RACK_COLS = [-1.8, 2.2, 6.2] as const;
+
+type InstancedMatrixEntry = { m: THREE.Matrix4; item: Inventory };
+
+const WarehouseRacksInstanced = memo(function WarehouseRacksInstanced({
+  stocks,
   onSelect,
   selectedItemId,
   fefoRiskBySku,
   castShadows = true,
 }: {
-  x: number;
-  z: number;
-  items: Inventory[];
+  stocks: Inventory[];
   onSelect: (item: Inventory) => void;
   selectedItemId?: string;
   fefoRiskBySku?: Record<string, FefoRiskStatus>;
   castShadows?: boolean;
 }) {
   const boxMats = useMemo(() => getSharedRackBoxMats(), []);
+  const postsRef = useRef<THREE.InstancedMesh>(null);
+  const guardsRef = useRef<THREE.InstancedMesh>(null);
+  const beamsRef = useRef<THREE.InstancedMesh>(null);
+  const decksRef = useRef<THREE.InstancedMesh>(null);
+  const palletRef = useRef<THREE.InstancedMesh>(null);
+  const labelRef = useRef<THREE.InstancedMesh>(null);
+  const warnRef = useRef<THREE.InstancedMesh>(null);
+  const expiredRef = useRef<THREE.InstancedMesh>(null);
+  const bucketRefs = useRef<Record<RackBoxBucket, THREE.InstancedMesh | null>>({
+    cardboard: null,
+    cardboardDark: null,
+    blue: null,
+    white: null,
+    selected: null,
+  });
 
-  return <group position={[x, 0, z]}>
-    <mesh castShadow={castShadows} receiveShadow geometry={RACK_MERGED_POSTS_GEO} material={RACK_POST_MAT}/>
-    <mesh castShadow={castShadows} geometry={RACK_MERGED_GUARDS_GEO} material={RACK_GUARD_MAT}/>
-    <mesh castShadow={castShadows} receiveShadow geometry={RACK_MERGED_BEAMS_GEO} material={RACK_BEAM_MAT}/>
-    <mesh receiveShadow geometry={RACK_MERGED_DECKS_GEO} material={RACK_DECK_MAT}/>
-    {[0, 1, 2, 3].map((level) => (
-      <group key={level} position={[0, .72 + level * .86, 0]}>
-        {Array.from({ length: 3 }, (_, slot) => items.length ? items[(level * 3 + slot) % items.length] : null).map((item, i) => {
-          if (!item) return null;
-          const pkg = packagingFor(item.sku.product.name);
-          const variant = (level * 3 + i) % 2;
-          const matKey = item.id === selectedItemId
-            ? 'selected'
-            : pkg === 'cardboard'
-              ? (variant === 0 ? 'cardboard' : 'cardboardDark')
-              : pkg;
-          const sizeScale: [number, number, number] = [
-            variant === 0 ? 1 : 0.95,
-            variant === 0 ? 1 : 0.92,
-            variant === 0 ? 1 : 0.96,
-          ];
-          const risk = fefoRiskBySku?.[item.skuId];
-          return (
-            <group key={`${item.id}-${i}`} position={[-1.08 + i * 1.08, .1, 0]} onClick={(e) => { e.stopPropagation(); onSelect(item); }}>
-              <mesh position={[0, 0.015, 0]} castShadow={castShadows} receiveShadow geometry={RACK_PALLET_GEO} material={boxMats.woodPallet}/>
-              <group position={[0, 0.28 * sizeScale[1], 0]} scale={sizeScale}>
-                <mesh castShadow={castShadows} receiveShadow geometry={RACK_BOX_GEO} material={boxMats[matKey]}/>
-                <mesh position={[0, 0, .366]} geometry={RACK_LABEL_GEO} material={RACK_LABEL_MAT}/>
-                {risk && (
-                  <mesh
-                    position={[0.26, 0.16, 0.372]}
-                    geometry={RACK_FEFO_TAG_GEO}
-                    material={risk.severity === 'EXPIRED' ? FEFO_EXPIRED_MAT : FEFO_WARN_MAT}
-                  />
-                )}
-              </group>
-            </group>
-          );
-        })}
-      </group>
-    ))}
-  </group>;
+  // Set static 6 rack steel frames once
+  useEffect(() => {
+    const dummy = new THREE.Object3D();
+    let idx = 0;
+    RACK_ROWS.forEach((rz) => {
+      RACK_COLS.forEach((rx) => {
+        dummy.position.set(rx, 0, rz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        postsRef.current?.setMatrixAt(idx, dummy.matrix);
+        guardsRef.current?.setMatrixAt(idx, dummy.matrix);
+        beamsRef.current?.setMatrixAt(idx, dummy.matrix);
+        decksRef.current?.setMatrixAt(idx, dummy.matrix);
+        idx++;
+      });
+    });
+    [postsRef.current, guardsRef.current, beamsRef.current, decksRef.current].forEach((m) => {
+      if (m) m.instanceMatrix.needsUpdate = true;
+    });
+  }, []);
+
+  const layout = useMemo(() => {
+    const pallets: THREE.Matrix4[] = [];
+    const labels: THREE.Matrix4[] = [];
+    const warns: THREE.Matrix4[] = [];
+    const expireds: THREE.Matrix4[] = [];
+    const buckets: Record<RackBoxBucket, InstancedMatrixEntry[]> = {
+      cardboard: [],
+      cardboardDark: [],
+      blue: [],
+      white: [],
+      selected: [],
+    };
+    if (!stocks.length) return { pallets, labels, warns, expireds, buckets };
+
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+
+    RACK_ROWS.forEach((rz, row) => {
+      RACK_COLS.forEach((rx, col) => {
+        const rotated = stocks.slice(row * 3 + col).concat(stocks.slice(0, row * 3 + col));
+        for (let level = 0; level < 4; level++) {
+          for (let i = 0; i < 3; i++) {
+            const item = rotated[(level * 3 + i) % rotated.length];
+            if (!item) continue;
+            const slotX = rx - 1.08 + i * 1.08;
+            const slotY = 0.72 + level * 0.86 + 0.1;
+            const slotZ = rz;
+
+            const pMat = new THREE.Matrix4();
+            pos.set(slotX, slotY + 0.015, slotZ);
+            scl.set(1, 1, 1);
+            pMat.compose(pos, quat, scl);
+            pallets.push(pMat);
+
+            const pkg = packagingFor(item.sku.product.name);
+            const variant = (level * 3 + i) % 2;
+            const matKey: RackBoxBucket = item.id === selectedItemId
+              ? 'selected'
+              : pkg === 'cardboard'
+                ? (variant === 0 ? 'cardboard' : 'cardboardDark')
+                : pkg;
+            const sx = variant === 0 ? 1 : 0.95;
+            const sy = variant === 0 ? 1 : 0.92;
+            const sz = variant === 0 ? 1 : 0.96;
+
+            const bMat = new THREE.Matrix4();
+            pos.set(slotX, slotY + 0.28 * sy, slotZ);
+            scl.set(sx, sy, sz);
+            bMat.compose(pos, quat, scl);
+            buckets[matKey].push({ m: bMat, item });
+
+            const lMat = new THREE.Matrix4();
+            pos.set(slotX, slotY + 0.28 * sy, slotZ + 0.366 * sz);
+            scl.set(sx, sy, sz);
+            lMat.compose(pos, quat, scl);
+            labels.push(lMat);
+
+            const risk = fefoRiskBySku?.[item.skuId];
+            if (risk) {
+              const fMat = new THREE.Matrix4();
+              pos.set(slotX + 0.26 * sx, slotY + 0.28 * sy + 0.16 * sy, slotZ + 0.372 * sz);
+              scl.set(sx, sy, sz);
+              fMat.compose(pos, quat, scl);
+              (risk.severity === 'EXPIRED' ? expireds : warns).push(fMat);
+            }
+          }
+        }
+      });
+    });
+
+    return { pallets, labels, warns, expireds, buckets };
+  }, [stocks, selectedItemId, fefoRiskBySku]);
+
+  useEffect(() => {
+    const apply = (mesh: THREE.InstancedMesh | null, list: THREE.Matrix4[]) => {
+      if (!mesh) return;
+      mesh.count = list.length;
+      for (let i = 0; i < list.length; i++) mesh.setMatrixAt(i, list[i]!);
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    };
+    apply(palletRef.current, layout.pallets);
+    apply(labelRef.current, layout.labels);
+    apply(warnRef.current, layout.warns);
+    apply(expiredRef.current, layout.expireds);
+    RACK_BOX_BUCKETS.forEach((key) => {
+      const list = layout.buckets[key];
+      const mesh = bucketRefs.current[key];
+      if (!mesh) return;
+      mesh.count = list.length;
+      for (let i = 0; i < list.length; i++) mesh.setMatrixAt(i, list[i]!.m);
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    });
+  }, [layout]);
+
+  return (
+    <group>
+      <instancedMesh ref={postsRef} args={[RACK_MERGED_POSTS_GEO, RACK_POST_MAT, 6]} castShadow={castShadows} receiveShadow />
+      <instancedMesh ref={guardsRef} args={[RACK_MERGED_GUARDS_GEO, RACK_GUARD_MAT, 6]} castShadow={castShadows} />
+      <instancedMesh ref={beamsRef} args={[RACK_MERGED_BEAMS_GEO, RACK_BEAM_MAT, 6]} castShadow={castShadows} receiveShadow />
+      <instancedMesh ref={decksRef} args={[RACK_MERGED_DECKS_GEO, RACK_DECK_MAT, 6]} receiveShadow />
+      {stocks.length > 0 && (
+        <>
+          <instancedMesh ref={palletRef} args={[RACK_PALLET_GEO, boxMats.woodPallet, 72]} castShadow={castShadows} receiveShadow />
+          <instancedMesh ref={labelRef} args={[RACK_LABEL_GEO, RACK_LABEL_MAT, 72]} />
+          <instancedMesh ref={warnRef} args={[RACK_FEFO_TAG_GEO, FEFO_WARN_MAT, 72]} visible={layout.warns.length > 0} />
+          <instancedMesh ref={expiredRef} args={[RACK_FEFO_TAG_GEO, FEFO_EXPIRED_MAT, 72]} visible={layout.expireds.length > 0} />
+          {RACK_BOX_BUCKETS.map((key) => (
+            <instancedMesh
+              key={key}
+              ref={(el) => { bucketRefs.current[key] = el; }}
+              args={[RACK_BOX_GEO, boxMats[key], 72]}
+              visible={layout.buckets[key].length > 0}
+              castShadow={castShadows}
+              receiveShadow
+              onClick={(e) => {
+                e.stopPropagation();
+                if (e.instanceId == null) return;
+                const entry = layout.buckets[key][e.instanceId];
+                if (entry) onSelect(entry.item);
+              }}
+            />
+          ))}
+        </>
+      )}
+    </group>
+  );
 });
 function speedScale(raw = 1) { return raw === 1.5 ? 1.6 : raw === 2 ? 2.2 : raw; }
 function vehicleSpeedScale(raw = 1) { return raw === 1.5 ? 2.4 : raw === 2 ? 4 : raw; }
@@ -521,7 +687,7 @@ function IndoorWarehouseWorker({ paused }: { paused: boolean }) {
 }
 const TRUCK_STATES = new Set<DemoState>(['TRUCK_APPROACHING', 'TRUCK_DOCKING', 'DOCKED', 'TRUCK_UNLOADING', 'IN_TRANSIT', 'DESTINATION_ARRIVAL']);
 const DEST_FORK_STATES = new Set<DemoState>(['DESTINATION_PALLET_PICKUP', 'IOT_CAMERA_IN_SIMULATED', 'WAITING_RECEIVE_CONFIRM', 'RECEIVED', 'MOVE_TO_STORAGE', 'STORED']);
-const CAMERA_GATE_STATES = new Set<DemoState>(['IOT_CAMERA_SIMULATED', 'WAITING_CONFIRMATION', 'GOODS_RECEIVED', 'IOT_CAMERA_OUT_SIMULATED', 'IOT_CAMERA_IN_SIMULATED', 'WAITING_RECEIVE_CONFIRM']);
+const CAMERA_GATE_STATES = new Set<DemoState>(['IOT_CAMERA_SIMULATED', 'WAITING_CONFIRMATION', 'GOODS_RECEIVED', 'IOT_CAMERA_OUT_SIMULATED', 'WAITING_DISPATCH_CONFIRM', 'IOT_CAMERA_IN_SIMULATED', 'WAITING_RECEIVE_CONFIRM']);
 const ACTIVE_ACCESS_PHASES = new Set<AccessPhase>(['WAITING_REAL', 'APPROACH', 'SCANNING', 'VERIFYING', 'GRANTED', 'OPENING', 'ENTERING', 'WAITING_CLOSE', 'WAITING_ALERT', 'CLOSING']);
 
 function SceneCameraDirector({
@@ -532,6 +698,7 @@ function SceneCameraDirector({
   targetsRef,
   selectedZone,
   selectedItem,
+  selectedWarehouseIndex = -1,
 }: {
   focus: boolean;
   phase: AccessPhase;
@@ -541,6 +708,7 @@ function SceneCameraDirector({
   targetsRef: React.MutableRefObject<SceneTargets>;
   selectedZone?: string;
   selectedItem?: Inventory | null;
+  selectedWarehouseIndex?: number;
 }) {
   const camera = useThree(state => state.camera);
   const gl = useThree(state => state.gl);
@@ -585,14 +753,14 @@ function SceneCameraDirector({
 
   useEffect(() => {
     if (tracking) return;
-    if (selectedItem || selectedZone === 'receiving' || selectedZone === 'shipping') {
+    if (selectedItem || selectedZone === 'receiving' || selectedZone === 'shipping' || selectedZone === 'warehouse') {
       userInteractingUntil.current = 0;
       focusGlideUntil.current = performance.now() + 1400;
     } else if (selectedZone === 'overview') {
       returningToOverview.current = true;
       focusGlideUntil.current = 0;
     }
-  }, [selectedZone, selectedItem?.id, tracking]);
+  }, [selectedZone, selectedItem?.id, selectedWarehouseIndex, tracking]);
 
   useFrame((_, delta) => {
     const focusGliding = !tracking && performance.now() < focusGlideUntil.current;
@@ -626,9 +794,13 @@ function SceneCameraDirector({
         desiredPos.set(campusCount > 1 ? 34 : 26, campusCount > 1 ? 36 : 24, campusCount > 1 ? 22 : 32);
       }
     } else if (focusGliding) {
+      const wz = selectedWarehouseIndex > 0 ? -selectedWarehouseIndex * 28 : 0;
       if (selectedItem) {
         desiredTarget.set(2.0, 1.8, -1.2);
         desiredPos.set(11.5, 9.6, 12.5);
+      } else if (selectedZone === 'warehouse') {
+        desiredTarget.set(0, 1.4, wz);
+        desiredPos.set(18.5, 18.5, wz + 23);
       } else if (selectedZone === 'receiving') {
         desiredTarget.set(-6, 1.2, 9.2);
         desiredPos.set(-12.5, 8.6, 18.2);
@@ -656,15 +828,92 @@ function SceneCameraDirector({
   });
   return null;
 }
-function Warehouse({ site, index, onSelectItem, selectedItemId, onSelectZone, selectedZone, activeSite, demoState, paused, accessDoorState, accessAlert, onSelectDoor, accessEmployeePhase, accessEmployeeName, onAccessMotionComplete, speedMultiplier, targetsRef, transferMode, fefoRiskBySku }: { site: Site; index: number; onSelectItem: (item: Inventory)=>void; selectedItemId?: string; onSelectZone: (zone:string)=>void; selectedZone:string; activeSite:boolean; demoState:DemoState; paused:boolean; accessDoorState?: 'OPEN' | 'CLOSED' | 'UNKNOWN'; accessAlert?: boolean; onSelectDoor?: () => void; accessEmployeePhase?: AccessPhase; accessEmployeeName?: string; onAccessMotionComplete?: (phase: AccessPhase) => void; speedMultiplier?: number; targetsRef?: React.MutableRefObject<SceneTargets>; transferMode?: boolean; fefoRiskBySku?: Record<string, FefoRiskStatus> }) {
+const WH_WALLS_GEO = buildMergedPart([
+  makeTranslatedBox(17, 4.8, 0.35, 0, 2.2, -6.8),
+  makeTranslatedBox(0.35, 4.8, 13.6, 8.3, 2.2, 0),
+  makeTranslatedBox(0.35, 4.8, 13.6, -8.3, 2.2, 0),
+  makeTranslatedBox(1.85, 4.8, 0.35, -7.55, 2.2, 6.8),
+  makeTranslatedBox(1.85, 4.8, 0.35, 7.55, 2.2, 6.8),
+  makeTranslatedBox(13.25, 0.7, 0.35, 0, 4.25, 6.8),
+]);
+
+const WH_PLINTH_GEO = buildMergedPart([
+  makeTranslatedBox(17.08, 0.72, 0.39, 0, 0.35, -6.8),
+  makeTranslatedBox(0.39, 0.72, 13.68, 8.3, 0.35, 0),
+  makeTranslatedBox(0.39, 0.72, 13.68, -8.3, 0.35, 0),
+  makeTranslatedBox(1.89, 0.72, 0.39, -7.55, 0.35, 6.8),
+  makeTranslatedBox(1.89, 0.72, 0.39, 7.55, 0.35, 6.8),
+]);
+
+const WH_PLINTH_ACCENT_GEO = buildMergedPart([
+  makeTranslatedBox(17.12, 0.08, 0.42, 0, 0.72, -6.8),
+  makeTranslatedBox(0.42, 0.08, 13.72, 8.3, 0.72, 0),
+  makeTranslatedBox(0.42, 0.08, 13.72, -8.3, 0.72, 0),
+  makeTranslatedBox(1.92, 0.08, 0.42, -7.55, 0.72, 6.8),
+  makeTranslatedBox(1.92, 0.08, 0.42, 7.55, 0.72, 6.8),
+]);
+
+const WH_FASCIA_GEO = buildMergedPart([
+  makeTranslatedBox(17.12, 0.28, 0.43, 0, 4.52, -6.8),
+  makeTranslatedBox(0.43, 0.28, 13.74, 8.3, 4.52, 0),
+  makeTranslatedBox(0.43, 0.28, 13.74, -8.3, 4.52, 0),
+  makeTranslatedBox(17.12, 0.28, 0.43, 0, 4.52, 6.8),
+]);
+
+const WH_FLOOR_PERIMETER_GEO = buildMergedPart([
+  makeTranslatedBox(18.2, 0.032, 0.22, 0, -0.04, -7.45),
+  makeTranslatedBox(18.2, 0.032, 0.22, 0, -0.04, 7.45),
+  makeTranslatedBox(0.22, 0.032, 15.1, -9.0, -0.04, 0),
+  makeTranslatedBox(0.22, 0.032, 15.1, 9.0, -0.04, 0),
+]);
+
+const WH_PORTAL_STEEL_GEO = buildMergedPart([
+  makeTranslatedBox(13.1, 0.38, 0.44, 0, 3.72, 6.82),
+  makeTranslatedBox(0.16, 3.6, 0.4, -6.55, 1.8, 6.82),
+  makeTranslatedBox(0.16, 3.6, 0.4, 6.55, 1.8, 6.82),
+  ...[-3.6, 0, 3.6].flatMap(tz => [
+    makeTranslatedBox(16.5, 0.12, 0.14, 0, 4.56, tz),
+    ...[-5.5, 0, 5.5].flatMap(tx => [
+      makeTranslatedBox(0.14, 0.18, 0.14, tx, 4.68, tz),
+      makeTranslatedBox(0.84, 0.08, 0.3, tx, 4.47, tz),
+    ]),
+  ]),
+]);
+
+const WH_HIGHBAY_LED_GEO = buildMergedPart(
+  [-3.6, 0, 3.6].flatMap(tz =>
+    [-5.5, 0, 5.5].map(tx => makeTranslatedBox(0.76, 0.02, 0.22, tx, 4.425, tz)),
+  ),
+);
+
+const WH_PORTAL_BOLLARD_GEO = buildMergedPart([
+  ...[-6.55, 6.55].map(x => {
+    const c = new THREE.CylinderGeometry(0.1, 0.12, 0.84, 10);
+    c.translate(x, 0.42, 7.05);
+    return c;
+  }),
+  ...[-6.2, 6.2].map(sx => makeTranslatedBox(0.14, 0.014, 5.8, sx, -0.044, 10.4)),
+]);
+
+const WH_AISLE_LINES_GEO = buildMergedPart(
+  [-5.75, -3.65].map(ax => makeTranslatedBox(0.09, 0.008, 11.4, ax, -0.034, 0.4)),
+);
+
+const WH_PLINTH_MAT = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.82, metalness: 0.1 });
+const WH_APRON_MAT = new THREE.MeshStandardMaterial({ color: '#8f9aa6', roughness: 0.84, metalness: 0.04 });
+const WH_PORTAL_STEEL_MAT = new THREE.MeshStandardMaterial({ color: '#2b3b47', metalness: 0.52, roughness: 0.42 });
+const WH_LED_MAT = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
+const WH_YELLOW_SAFETY_MAT = new THREE.MeshStandardMaterial({ color: '#d99b1e', roughness: 0.5, metalness: 0.16 });
+
+const Warehouse = memo(function Warehouse({ site, index, onSelectItem, selectedItemId, onSelectZone, selectedZone, selectedWarehouse, onSelectWarehouse, activeSite, demoState, paused, accessDoorState, accessAlert, onSelectDoor, accessEmployeePhase, accessEmployeeName, onAccessMotionComplete, speedMultiplier, targetsRef, transferMode, fefoRiskBySku }: { site: Site; index: number; onSelectItem: (item: Inventory)=>void; selectedItemId?: string; onSelectZone: (zone:string)=>void; selectedZone:string; selectedWarehouse?: boolean; onSelectWarehouse?: (id: string)=>void; activeSite:boolean; demoState:DemoState; paused:boolean; accessDoorState?: 'OPEN' | 'CLOSED' | 'UNKNOWN'; accessAlert?: boolean; onSelectDoor?: () => void; accessEmployeePhase?: AccessPhase; accessEmployeeName?: string; onAccessMotionComplete?: (phase: AccessPhase) => void; speedMultiplier?: number; targetsRef?: React.MutableRefObject<SceneTargets>; transferMode?: boolean; fefoRiskBySku?: Record<string, FefoRiskStatus> }) {
   const z = -index*28;
   const stocks = site.items;
+  const [hovered, setHovered] = useState(false);
+  const brandColor = getWarehouseIdentityColor(site, index);
+  const isHighlighted = !!selectedWarehouse || hovered;
   const corrugatedTex = useMemo(() => getCorrugatedMetalTexture(8, 2), []);
   const epoxyFloorTex = useMemo(() => getEpoxyConcreteTexture(4, 4), []);
   const epoxyRoughTex = useMemo(() => getEpoxyRoughnessTexture(4, 4), []);
-  const wallMat = <meshStandardMaterial color="#e6ecef" map={corrugatedTex ?? undefined} roughness={0.56} metalness={0.22} />;
-  const plinthMat = <meshStandardMaterial color="#374151" roughness={0.82} metalness={0.12} />;
-  const fasciaMat = <meshStandardMaterial color={activeSite ? '#0f766e' : '#334155'} roughness={0.42} metalness={0.35} />;
   const effectiveDoorState: 'OPEN' | 'CLOSED' | 'UNKNOWN' =
     index > 0 || transferMode || (demoState !== 'IDLE' && demoState !== 'COMPLETE') || ['OPENING', 'ENTERING', 'WAITING_CLOSE', 'WAITING_ALERT'].includes(accessEmployeePhase ?? 'IDLE')
       ? 'OPEN'
@@ -673,83 +922,138 @@ function Warehouse({ site, index, onSelectItem, selectedItemId, onSelectZone, se
         : accessEmployeePhase === 'ALERT'
           ? 'OPEN'
           : 'CLOSED';
+
+  const handleSelectHub = (e: { stopPropagation: () => void }) => {
+    e.stopPropagation();
+    onSelectWarehouse?.(site.id);
+  };
+
   return <group position={[0,0,z]}>
-    <WarehouseDetails paused={paused}/>
+    <WarehouseDetails paused={paused} accentColor={brandColor}/>
     <AccessDoor state={effectiveDoorState} alert={!!accessAlert && demoState === 'IDLE'} phase={accessEmployeePhase ?? 'IDLE'} speedMultiplier={speedMultiplier} onSelect={onSelectDoor} onComplete={onAccessMotionComplete}/>
     {index===0 && <WarehouseEmployee phase={accessEmployeePhase ?? 'IDLE'} doorOpen={effectiveDoorState === 'OPEN'} employeeName={accessEmployeeName} speedMultiplier={speedMultiplier} onComplete={onAccessMotionComplete} targetsRef={targetsRef}/>}
     <IndoorWarehouseWorker paused={paused}/>
-    {/* Precast foundation slab apron + neutral industrial epoxy-coated warehouse floor */}
-    <mesh position={[0,-.24,0]} receiveShadow><boxGeometry args={[17.4,.34,14.4]}/><meshStandardMaterial color={activeSite ? '#334155' : '#64748b'} roughness={0.82}/></mesh>
-    <mesh position={[0,-.22,0]} receiveShadow><boxGeometry args={[16.8,.35,13.8]}/><meshStandardMaterial color="#c9d2d8" map={epoxyFloorTex ?? undefined} roughnessMap={epoxyRoughTex ?? undefined} roughness={0.36} metalness={0.12} envMapIntensity={0.85}/></mesh>
-    {/* Subtle non-neon industrial forklift aisle marking along x = -4.7 */}
+    {/* Uniform precast foundation slab apron + neutral light-gray industrial epoxy-coated floor (identical across all 3 warehouses) */}
+    <mesh position={[0,-0.24,0]} receiveShadow material={WH_APRON_MAT}><boxGeometry args={[17.4,0.34,14.4]}/></mesh>
+    <mesh position={[0,-0.22,0]} receiveShadow><boxGeometry args={[16.8,0.35,13.8]}/><meshStandardMaterial color="#cfd7de" map={epoxyFloorTex ?? undefined} roughnessMap={epoxyRoughTex ?? undefined} roughness={0.42} metalness={0.08} envMapIntensity={0.85}/></mesh>
+    {/* Thin solid geometry floor perimeter ring in branch identity color */}
+    <mesh
+      geometry={WH_FLOOR_PERIMETER_GEO}
+      scale={[1, isHighlighted ? 1.45 : 1, 1]}
+      onPointerOver={(e) => { e.stopPropagation(); setHovered(true); }}
+      onPointerOut={(e) => { e.stopPropagation(); setHovered(false); }}
+      onClick={handleSelectHub}
+    >
+      <meshStandardMaterial color={brandColor} roughness={0.42} metalness={0.22} emissive={brandColor} emissiveIntensity={selectedWarehouse ? 0.2 : hovered ? 0.14 : 0.04} />
+    </mesh>
+    {/* Forklift aisle zone */}
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-4.7, -0.038, 0.4]}>
       <planeGeometry args={[2.1, 11.4]} />
       <meshStandardMaterial color="#64748b" transparent opacity={0.14} roughness={0.5} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
     </mesh>
-    {[-5.75, -3.65].map(ax => (
-      <mesh key={`aisle-line-${ax}`} rotation={[-Math.PI / 2, 0, 0]} position={[ax, -0.034, 0.4]}>
-        <planeGeometry args={[0.09, 11.4]} />
-        <meshStandardMaterial color="#d99b1e" roughness={0.52} polygonOffset polygonOffsetFactor={-3} polygonOffsetUnits={-3} />
+    <mesh geometry={WH_AISLE_LINES_GEO} material={WH_YELLOW_SAFETY_MAT} />
+    <mesh geometry={WH_PORTAL_BOLLARD_GEO} material={WH_YELLOW_SAFETY_MAT} castShadow receiveShadow />
+    {/* Merged exterior walls, concrete plinth, lower plinth accent stripe, top fascia trim, and roof trusses */}
+    <mesh
+      geometry={WH_WALLS_GEO}
+      castShadow
+      receiveShadow
+      onPointerOver={(e) => { e.stopPropagation(); setHovered(true); }}
+      onPointerOut={(e) => { e.stopPropagation(); setHovered(false); }}
+      onClick={handleSelectHub}
+    >
+      <meshStandardMaterial color="#e4eaef" map={corrugatedTex ?? undefined} roughness={0.58} metalness={0.18} />
+    </mesh>
+    <mesh geometry={WH_PLINTH_GEO} material={WH_PLINTH_MAT} receiveShadow />
+    <mesh geometry={WH_PLINTH_ACCENT_GEO}>
+      <meshStandardMaterial color={brandColor} roughness={0.44} metalness={0.25} emissive={brandColor} emissiveIntensity={selectedWarehouse ? 0.16 : hovered ? 0.1 : 0} />
+    </mesh>
+    <mesh geometry={WH_FASCIA_GEO}>
+      <meshStandardMaterial color={brandColor} roughness={0.42} metalness={0.3} emissive={brandColor} emissiveIntensity={selectedWarehouse ? 0.18 : hovered ? 0.12 : 0.02} />
+    </mesh>
+    <mesh geometry={WH_PORTAL_STEEL_GEO} material={WH_PORTAL_STEEL_MAT} castShadow />
+    <mesh geometry={WH_HIGHBAY_LED_GEO} material={WH_LED_MAT} />
+    <Billboard
+      position={[0, 5.95, 6.98]}
+      onPointerOver={(e) => { e.stopPropagation(); setHovered(true); }}
+      onPointerOut={(e) => { e.stopPropagation(); setHovered(false); }}
+      onClick={handleSelectHub}
+    >
+      <mesh position={[0, 0, -0.02]}>
+        <boxGeometry args={[isHighlighted ? 6.8 : 6.64, isHighlighted ? 1.16 : 1.08, 0.1]} />
+        <meshBasicMaterial color={brandColor} toneMapped={false} />
       </mesh>
-    ))}
-    {/* Solid non-flickering exterior dock apron safety strips (3D raised painted curb strips) */}
-    {[-6.2, 6.2].map(sx => (
-      <mesh key={`dock-stripe-${sx}`} position={[sx, -0.044, 10.4]} receiveShadow>
-        <boxGeometry args={[0.14, 0.014, 5.8]} />
-        <meshStandardMaterial color="#d99b1e" roughness={0.52} />
+      <mesh position={[0, 0, 0]}>
+        <boxGeometry args={[6.4, 0.9, 0.12]} />
+        <meshBasicMaterial color="#ffffff" toneMapped={false} />
       </mesh>
-    ))}
-    {/* Exterior industrial walls + concrete base plinth + corporate fascia */}
-    <mesh position={[0,2.2,-6.8]} castShadow={activeSite} receiveShadow>{/* rear wall */}<boxGeometry args={[17,4.8,.35]}/>{wallMat}</mesh>
-    <mesh position={[0,.35,-6.8]} receiveShadow><boxGeometry args={[17.08,.72,.39]}/>{plinthMat}</mesh>
-    <mesh position={[0,4.52,-6.8]}><boxGeometry args={[17.12,.26,.41]}/>{fasciaMat}</mesh>
-    <mesh position={[8.3,2.2,0]} castShadow={activeSite} receiveShadow><boxGeometry args={[.35,4.8,13.6]}/>{wallMat}</mesh>
-    <mesh position={[8.3,.35,0]} receiveShadow><boxGeometry args={[.39,.72,13.68]}/>{plinthMat}</mesh>
-    <mesh position={[8.3,4.52,0]}><boxGeometry args={[.41,.26,13.72]}/>{fasciaMat}</mesh>
-    <mesh position={[-8.3,2.2,0]} castShadow={activeSite} receiveShadow><boxGeometry args={[.35,4.8,13.6]}/>{wallMat}</mesh>
-    <mesh position={[-8.3,.35,0]} receiveShadow><boxGeometry args={[.39,.72,13.68]}/>{plinthMat}</mesh>
-    <mesh position={[-8.3,4.52,0]}><boxGeometry args={[.41,.26,13.72]}/>{fasciaMat}</mesh>
-    {/* Overhead open steel roof trusses + neutral industrial high-bay LED fixtures */}
-    {[-3.6, 0, 3.6].map(tz => <group key={`truss-${tz}`} position={[0,4.56,tz]}>
-      <mesh><boxGeometry args={[16.5,.12,.14]}/><meshStandardMaterial color="#3b4c5a" metalness={.6} roughness={.4}/></mesh>
-      {[-5.5, 0, 5.5].map(tx => <group key={tx} position={[tx,.12,0]}>
-        <mesh><boxGeometry args={[.14,.18,.14]}/><meshStandardMaterial color="#2c3d4a" metalness={.55} roughness={.42}/></mesh>
-        <mesh position={[0,-.21,0]}><boxGeometry args={[.84,.08,.3]}/><meshStandardMaterial color="#334155" metalness={.5} roughness={.4}/></mesh>
-        <mesh position={[0,-.255,0]}><boxGeometry args={[.76,.02,.22]}/><meshBasicMaterial color="#f8fafc"/></mesh>
-      </group>)}
-    </group>)}
-    {/* Front warehouse portal */}
-    {[-7.55,7.55].map(x => <group key={`front-col-${x}`}>
-      <mesh position={[x,2.2,6.8]} castShadow receiveShadow><boxGeometry args={[1.85,4.8,.35]}/>{wallMat}</mesh>
-      <mesh position={[x,.35,6.8]} receiveShadow><boxGeometry args={[1.89,.72,.39]}/>{plinthMat}</mesh>
-    </group>)}
-    <mesh position={[0,4.25,6.8]} castShadow receiveShadow><boxGeometry args={[13.25,.7,.35]}/>{wallMat}</mesh>
-    <mesh position={[0,4.52,6.8]}><boxGeometry args={[17.12,.26,.41]}/>{fasciaMat}</mesh>
-    <mesh position={[0,3.72,6.82]} castShadow><boxGeometry args={[13.1,.38,.44]}/><meshStandardMaterial color="#2b3b47" roughness={.44} metalness={.45}/></mesh>
-    {[-6.55,6.55].map(x => <group key={`bay-jamb-${x}`}>
-      <mesh position={[x,1.8,6.82]} castShadow><boxGeometry args={[.16,3.6,.4]}/><meshStandardMaterial color="#2b3b47" roughness={.48} metalness={.42}/></mesh>
-      <mesh position={[x,.42,7.05]} castShadow><cylinderGeometry args={[.1,.12,.84,12]}/><meshStandardMaterial color="#d99b1e" roughness={.45} metalness={0.2}/></mesh>
-    </group>)}
-    <Billboard position={[0,5.95,6.98]}>
-      <mesh position={[0,0,-.02]}><boxGeometry args={[6.64,1.08,.1]}/><meshBasicMaterial color={activeSite ? '#0f766e' : '#334155'} toneMapped={false}/></mesh>
-      <mesh position={[0,0,0]}><boxGeometry args={[6.4,0.9,.12]}/><meshBasicMaterial color="#ffffff" toneMapped={false}/></mesh>
-      <mesh position={[-3.02,0,.07]}><boxGeometry args={[.16,.68,.02]}/><meshBasicMaterial color={activeSite ? '#0d9488' : '#475569'} toneMapped={false}/></mesh>
-      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.15,.085]} fontSize={.3} color="#0f172a" anchorX="center" anchorY="middle" maxWidth={5.8}>{site.name}</Text>
-      <Text font="/fonts/ibm-plex-sans.ttf" position={[0,-.18,.085]} fontSize={.155} color="#0f766e" anchorX="center" anchorY="middle" maxWidth={5.8}>{`${site.storeName} · ${site.code}`}</Text>
+      <mesh position={[-3.02, 0, 0.07]}>
+        <boxGeometry args={[0.16, 0.68, 0.02]} />
+        <meshBasicMaterial color={brandColor} toneMapped={false} />
+      </mesh>
+      <Text font="/fonts/ibm-plex-sans.ttf" position={[0, 0.15, 0.085]} fontSize={0.3} color="#0f172a" anchorX="center" anchorY="middle" maxWidth={5.8}>{site.name}</Text>
+      <Text font="/fonts/ibm-plex-sans.ttf" position={[0, -0.18, 0.085]} fontSize={0.155} color={brandColor} anchorX="center" anchorY="middle" maxWidth={5.8}>{`${site.storeName} · ${site.code}`}</Text>
     </Billboard>
-    {/* Two dense rack banks leave the west aisle clear for the camera-to-storage forklift route. */}
-    {[-3,.5].map((rackZ,row)=>[-1.8,2.2,6.2].map((rackX,col)=><Rack key={`${row}-${col}`} x={rackX} z={rackZ} items={stocks.slice(row*3+col).concat(stocks.slice(0,row*3+col))} onSelect={onSelectItem} selectedItemId={selectedItemId} fefoRiskBySku={index === 0 ? fefoRiskBySku : undefined} castShadows={index === 0}/>))}
-    {!activeSite&&demoState==='IDLE'&&<ParkedForklift position={[10,0,5.1]}/>}
-    <CameraGate x={-6} z={9.2} zone="receiving" selected={selectedZone==='receiving'} active={activeSite&&['WAITING_CONFIRMATION','IOT_CAMERA_SIMULATED','IOT_CAMERA_IN_SIMULATED'].includes(demoState)} onSelect={onSelectZone}/>
-    <CameraGate x={6} z={9.2} zone="shipping" selected={selectedZone==='shipping'} active={activeSite&&demoState==='IOT_CAMERA_OUT_SIMULATED'} onSelect={onSelectZone}/>
-    {stocks.length===0 && <Label position={[0,.4,0]} size={.28}>Chưa có tồn kho</Label>}
+    {/* Instanced rack bank (6 racks + up to 72 pallets/cartons per warehouse) */}
+    <WarehouseRacksInstanced
+      stocks={stocks}
+      onSelect={onSelectItem}
+      selectedItemId={selectedItemId}
+      fefoRiskBySku={index === 0 ? fefoRiskBySku : undefined}
+      castShadows={index === 0}
+    />
+    {!activeSite && demoState === 'IDLE' && <ParkedForklift position={[10, 0, 5.1]} />}
+    <CameraGate x={-6} z={9.2} zone="receiving" selected={selectedZone === 'receiving'} active={activeSite && ['WAITING_CONFIRMATION', 'IOT_CAMERA_SIMULATED', 'IOT_CAMERA_IN_SIMULATED'].includes(demoState)} onSelect={onSelectZone} />
+    <CameraGate x={6} z={9.2} zone="shipping" selected={selectedZone === 'shipping'} active={activeSite && ['IOT_CAMERA_OUT_SIMULATED', 'WAITING_DISPATCH_CONFIRM'].includes(demoState)} onSelect={onSelectZone} />
+    {stocks.length === 0 && <Label position={[0, 0.4, 0]} size={0.28}>Chưa có tồn kho</Label>}
   </group>;
-}
+});
 function ParkedForklift({position}:{position:[number,number,number]}){
   const lift=useRef<THREE.Group>(null);const driver=useRef<THREE.Group>(null);const wheel=useRef<THREE.Mesh>(null);
   return <group position={position}><ForkliftVehicle liftRef={lift} driverRef={driver} steeringRef={wheel}/></group>;
 }
-function CameraGate({x,z,zone,selected,active,onSelect}:{x:number;z:number;zone:'receiving'|'shipping';selected:boolean;active:boolean;onSelect:(zone:string)=>void}){
+const CAM_STEEL_GEO = buildMergedPart([
+  makeTranslatedBox(0.18, 3.4, 0.18, -1.75, 1.7, -1.55),
+  makeTranslatedBox(1.9, 0.14, 0.14, -0.875, 3.4, -1.55),
+  makeTranslatedBox(0.14, 0.14, 0.25, 0, 3.45, -1.63),
+  makeTranslatedBox(0.1, 0.1, 1.48, 0, 3.45, -0.87),
+]);
+
+const CAM_HOUSING_GEO = buildMergedPart([
+  makeTranslatedBox(0.55, 0.7, 0.28, -1.75, 1.35, -1.35),
+  makeTranslatedBox(0.65, 0.4, 0.72, 0, 3.27, -0.23),
+  makeTranslatedBox(0.48, 0.5, 0.22, 0, 2.97, -1.63),
+]);
+
+const CAM_YELLOW_GUARD_GEO = buildMergedPart(
+  [-1, 1].map(side => {
+    const c = new THREE.CylinderGeometry(0.09, 0.12, 0.8, 10);
+    c.translate(side * 1.9, 0.4, 0.8);
+    return c;
+  }),
+);
+
+const CAM_DARK_TRIM_GEO = buildMergedPart([
+  ...[-1, 1].map(side => {
+    const c = new THREE.CylinderGeometry(0.094, 0.1, 0.15, 10);
+    c.translate(side * 1.9, 0.52, 0.8);
+    return c;
+  }),
+  new THREE.CylinderGeometry(0.17, 0.17, 0.16, 16).rotateX(Math.PI / 2).translate(0, 3.23, 0.16),
+]);
+
+const CAM_ZONE_BORDER_GEO = buildMergedPart([
+  makeTranslatedBox(0.045, 0.004, 2.35, -1.28, 0.018, 0),
+  makeTranslatedBox(0.045, 0.004, 2.35, 1.28, 0.018, 0),
+  makeTranslatedBox(2.6, 0.004, 0.045, 0, 0.018, -1.18),
+  makeTranslatedBox(2.6, 0.004, 0.045, 0, 0.018, 1.18),
+]);
+
+const CAM_STEEL_MAT = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.6, roughness: 0.38 });
+const CAM_HOUSING_MAT = new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.25, roughness: 0.42 });
+const CAM_DARK_MAT = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.52, roughness: 0.38 });
+
+const CameraGate = memo(function CameraGate({x,z,zone,selected,active,onSelect}:{x:number;z:number;zone:'receiving'|'shipping';selected:boolean;active:boolean;onSelect:(zone:string)=>void}){
   const led=useRef<THREE.Mesh>(null); const ring=useRef<THREE.Mesh>(null);
   const receiving=zone==='receiving';
   const accent=receiving?'#0d9488':'#ea580c';
@@ -763,37 +1067,27 @@ function CameraGate({x,z,zone,selected,active,onSelect}:{x:number;z:number;zone:
     if(ring.current){ring.current.scale.setScalar(active?1+pulse*.08:1);const material=ring.current.material as THREE.MeshBasicMaterial;material.color.set(accent);material.opacity=active?.28+pulse*.18:.4;}
   });
   return <group position={[x,0,z]} onClick={()=>onSelect(zone)}>
-    <mesh position={[-1.75,1.7,-1.55]} castShadow receiveShadow><boxGeometry args={[.18,3.4,.18]}/><meshStandardMaterial color="#475569" metalness={.62} roughness={.38}/></mesh>
-    <mesh position={[-.875,3.4,-1.55]} castShadow><boxGeometry args={[1.9,.14,.14]}/><meshStandardMaterial color="#475569" metalness={.62} roughness={.38}/></mesh>
-    <mesh position={[-1.75,.12,-1.55]} receiveShadow><boxGeometry args={[.65,.24,.65]}/><meshStandardMaterial color="#64748b" roughness={0.78}/></mesh>
-    <mesh position={[-1.75,1.35,-1.35]} castShadow><boxGeometry args={[.55,.7,.28]}/><meshStandardMaterial color="#e2e8f0" roughness={0.4} metalness={0.25}/></mesh>
+    <mesh geometry={CAM_STEEL_GEO} material={CAM_STEEL_MAT} castShadow />
+    <mesh geometry={CAM_HOUSING_GEO} material={CAM_HOUSING_MAT} castShadow />
+    <mesh geometry={CAM_YELLOW_GUARD_GEO} material={WH_YELLOW_SAFETY_MAT} castShadow />
+    <mesh geometry={CAM_DARK_TRIM_GEO} material={CAM_DARK_MAT} />
+    <mesh position={[-1.75,0.12,-1.55]} receiveShadow><boxGeometry args={[.65,.24,.65]}/><meshStandardMaterial color="#64748b" roughness={0.78}/></mesh>
     <mesh position={[-1.75,1.4,-1.2]}><planeGeometry args={[.38,.32]}/><meshStandardMaterial color={active?accent:'#1e293b'} emissive={active?accent:'#000000'} emissiveIntensity={active?0.45:0}/></mesh>
-    {[-1,1].map(side=><group key={`guard-${side}`} position={[side*1.9,0,.8]}>
-      <mesh position={[0,.4,0]} castShadow><cylinderGeometry args={[.09,.12,.8,12]}/><meshStandardMaterial color="#d99b1e" roughness={0.44} metalness={0.2}/></mesh>
-      <mesh position={[0,.52,0]}><cylinderGeometry args={[.094,.1,.15,12]}/><meshStandardMaterial color="#1e293b" roughness={0.5}/></mesh>
-    </group>)}
-    {/* Camera housing and optical lens aimed at parcel inspection area */}
-    <group position={[0,3.45,-1.55]}>
-      <mesh position={[0,0,-.08]} castShadow><boxGeometry args={[.14,.14,.25]}/><meshStandardMaterial color="#475569" metalness={.58} roughness={.38}/></mesh>
-      <mesh position={[0,0,.68]} castShadow><boxGeometry args={[.1,.1,1.48]}/><meshStandardMaterial color="#475569" metalness={.58} roughness={.38}/></mesh>
-      <mesh position={[0,-.18,1.32]} castShadow><boxGeometry args={[.65,.4,.72]}/><meshStandardMaterial color="#e2e8f0" metalness={.22} roughness={.42}/></mesh>
-      <mesh position={[0,-.22,1.71]} rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[.17,.17,.16,24]}/><meshStandardMaterial color="#1e293b" metalness={.55} roughness={.35}/></mesh>
-      <mesh position={[0,-.22,1.8]}><circleGeometry args={[.11,16]}/><meshStandardMaterial color="#0f172a" roughness={0.18} metalness={0.65} emissive={active?'#0f766e':'#000000'} emissiveIntensity={0.45}/></mesh>
-      <mesh position={[0,-.48,-.08]} castShadow><boxGeometry args={[.48,.5,.22]}/><meshStandardMaterial color="#cbd5e1" metalness={.35} roughness={.45}/></mesh>
-      <mesh ref={led} position={[.15,-.47,.04]}><sphereGeometry args={[.055,12,10]}/><meshBasicMaterial color="#64748b"/></mesh>
-    </group>
+    <mesh position={[0,3.23,.25]}><circleGeometry args={[.11,12]}/><meshStandardMaterial color="#0f172a" roughness={0.18} metalness={0.65} emissive={active?'#0f766e':'#000000'} emissiveIntensity={0.45}/></mesh>
+    <mesh ref={led} position={[.15,2.98,-1.51]}><sphereGeometry args={[.055,8,8]}/><meshBasicMaterial color="#64748b"/></mesh>
     <Billboard position={[0,3.58,.68]}>
       <mesh position={[0,0,-0.02]}><boxGeometry args={[3.22,.88,.05]}/><meshBasicMaterial color={borderHex} toneMapped={false}/></mesh>
       <mesh><boxGeometry args={[3.06,.74,.06]}/><meshBasicMaterial color="#ffffff" toneMapped={false}/></mesh>
       <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.13,.055]} fontSize={.21} color="#0f172a" anchorX="center" anchorY="middle" maxWidth={2.9}>{title}</Text>
       <Text font="/fonts/ibm-plex-sans.ttf" position={[0,-.15,.055]} fontSize={.13} color={subtitleColor} anchorX="center" anchorY="middle" maxWidth={2.9}>{receiving?(active?'ĐANG ĐỐI CHIẾU MÃ KIỆN':'ĐƯA TEM QR VÀO CAMERA'):'QUÉT MÃ XUẤT KHO'}</Text>
     </Billboard>
-    {[-1,1].map((side)=><mesh key={side} rotation={[-Math.PI/2,0,0]} position={[side*1.28,.018,0]}><planeGeometry args={[.045,2.35]}/><meshStandardMaterial color={accent} transparent opacity={selected||active?.7:.35} roughness={0.5}/></mesh>)}
-    {[-1,1].map((side)=><mesh key={`end-${side}`} rotation={[-Math.PI/2,0,0]} position={[0,.018,side*1.18]}><planeGeometry args={[2.6,.045]}/><meshStandardMaterial color={accent} transparent opacity={selected||active?.7:.35} roughness={0.5}/></mesh>)}
+    <mesh geometry={CAM_ZONE_BORDER_GEO}>
+      <meshStandardMaterial color={accent} transparent opacity={selected||active?.7:.35} roughness={0.5} />
+    </mesh>
     <mesh ref={ring} rotation={[-Math.PI/2,0,0]} position={[0,.02,0]}><planeGeometry args={[2.3,2.1]}/><meshBasicMaterial color={accent} transparent opacity={.12} depthWrite={false}/></mesh>
     <Text font="/fonts/ibm-plex-sans.ttf" position={[0,.035,.4]} rotation={[-Math.PI/2,0,0]} fontSize={.26} color={receiving ? '#0f766e' : '#c2410c'} outlineWidth={0.025} outlineColor="#ffffff">{receiving?'01 · NHẬP':'02 · XUẤT'}</Text>
   </group>;
-}
+});
 function ActiveVehicles({ state, paused, runId, callback, product, inventory, destinationZ, transferMode, speedMultiplier = 1, targetsRef }: { state:DemoState; paused:boolean; runId:number; callback:(s:DemoState)=>void; product:Props['demoProduct']; inventory?:Inventory; destinationZ:number; transferMode:boolean; speedMultiplier?: number; targetsRef?: React.MutableRefObject<SceneTargets> }) {
   const truck=useRef<THREE.Group>(null); const fork=useRef<THREE.Group>(null); const lift=useRef<THREE.Group>(null); const driver=useRef<THREE.Group>(null); const steering=useRef<THREE.Mesh>(null);
   const destinationFork=useRef<THREE.Group>(null); const destinationLift=useRef<THREE.Group>(null); const destinationDriver=useRef<THREE.Group>(null); const destinationSteering=useRef<THREE.Mesh>(null); const destinationCargo=useRef<THREE.Group>(null);
@@ -859,16 +1153,15 @@ function ActiveVehicles({ state, paused, runId, callback, product, inventory, de
       if(phase==='TRUCK_UNLOADING'&&elapsed.current>3.6&&done.current!==phase){done.current=phase;callback(phase)}
     }
     if(transferMode&&cargo.current){
-      const loaded=['WAITING_DISPATCH_CONFIRM','DISPATCHED','IN_TRANSIT','DESTINATION_ARRIVAL','DESTINATION_PALLET_PICKUP'].includes(phase);
+      const loaded=['DISPATCHED','IN_TRANSIT','DESTINATION_ARRIVAL','DESTINATION_PALLET_PICKUP'].includes(phase);
       if(phase!=='TRANSFER_LOADING_TRUCK')cargo.current.visible=loaded;
-      if(['WAITING_DISPATCH_CONFIRM','DISPATCHED','IN_TRANSIT'].includes(phase)){
+      if(['DISPATCHED','IN_TRANSIT'].includes(phase)){
         cargo.current.position.set(-.55,.68,0);
         if(gate.current)gate.current.rotation.z=0;
       }
-      if(phase==='WAITING_DISPATCH_CONFIRM'&&forkCargo.current)forkCargo.current.visible=false;
     }
     if(phase==='WAITING_CONFIRMATION'||phase==='GOODS_RECEIVED'){if(forkCargo.current)forkCargo.current.visible=true;}
-    if(phase==='IOT_CAMERA_OUT_SIMULATED'){if(forkCargo.current)forkCargo.current.visible=true;if(fork.current)fork.current.position.set(6,0,9.2);}
+    if(phase==='IOT_CAMERA_OUT_SIMULATED'||phase==='WAITING_DISPATCH_CONFIRM'){if(forkCargo.current)forkCargo.current.visible=true;if(fork.current){fork.current.position.set(6,0,9.2);fork.current.rotation.y=0;}if(lift.current)lift.current.position.y=.58;}
     if(phase==='WAITING_RECEIVE_CONFIRM'||phase==='RECEIVED'){if(destinationCargo.current)destinationCargo.current.visible=true;}
     const destinationPhase=transferMode&&['DESTINATION_PALLET_PICKUP','IOT_CAMERA_IN_SIMULATED','WAITING_RECEIVE_CONFIRM','RECEIVED','MOVE_TO_STORAGE','STORED'].includes(phase);
     const activeForkRef=destinationPhase?destinationFork:fork;const activeLiftRef=destinationPhase?destinationLift:lift;const activeCargoRef=destinationPhase?destinationCargo:forkCargo;
@@ -992,26 +1285,29 @@ function Campus({ props }: { props: Props }) {
   const yardConcreteTex = useMemo(() => getConcreteYardTexture(14, 24), []);
   const roadAsphaltTex = useMemo(() => getAsphaltTexture(3, 28), []);
   const skyTex = useMemo(() => getSkyDomeTexture(), []);
+  const selectedWarehouseIndex = useMemo(
+    () => props.campusWarehouses.findIndex(site => site.id === props.selectedWarehouseId),
+    [props.campusWarehouses, props.selectedWarehouseId],
+  );
   const shadowSize: [number, number] = [1024, 1024];
   return <>
-    <color attach="background" args={['#dbe5ee']}/><fog attach="fog" args={['#dbe5ee',92,225]}/>
+    <color attach="background" args={['#dbe5ee']}/><fog attach="fog" args={['#dbe5ee',95,235]}/>
     <mesh position={[0, 0, -15]}>
-      <sphereGeometry args={[240, 14, 10]} />
+      <sphereGeometry args={[240, 12, 8]} />
       <meshBasicMaterial map={skyTex ?? undefined} color="#ffffff" side={THREE.BackSide} fog={false} />
     </mesh>
     <Environment resolution={64} frames={1}>
-      <Lightformer form="rect" intensity={1.7} position={[0, 14, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[32, 32, 1]} color="#f8fafc" />
-      <Lightformer form="circle" intensity={2.2} position={[-22, 18, 16]} scale={8} color="#fff7ed" />
-      <Lightformer form="rect" intensity={0.95} position={[22, 8, -14]} rotation={[0, -Math.PI / 2, 0]} scale={[26, 10, 1]} color="#e2e8f0" />
+      <Lightformer form="rect" intensity={1.65} position={[0, 14, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[32, 32, 1]} color="#f8fafc" />
+      <Lightformer form="circle" intensity={2.1} position={[-22, 18, 16]} scale={8} color="#fff7ed" />
+      <Lightformer form="rect" intensity={0.9} position={[22, 8, -14]} rotation={[0, -Math.PI / 2, 0]} scale={[26, 10, 1]} color="#e2e8f0" />
       <Lightformer form="rect" intensity={0.55} position={[0, -6, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[42, 42, 1]} color="#94a3b8" />
     </Environment>
-    <hemisphereLight args={['#eef5fc','#6b7785',.68]}/><ambientLight intensity={.24}/>
-    <directionalLight position={[-24,36,20]} color="#fff8ee" intensity={2.15} castShadow shadow-mapSize={shadowSize} shadow-bias={-.00035} shadow-camera-left={-22} shadow-camera-right={22} shadow-camera-top={20} shadow-camera-bottom={-26} shadow-normalBias={.025}/>
-    <directionalLight position={[24,16,-20]} color="#dbeafe" intensity={.45}/>
-    <ContactShadows position={[0, -0.04, 0]} opacity={0.34} scale={34} blur={1.6} far={4.5} resolution={256} frames={1} color="#0f172a" />
-    <mesh rotation={[-Math.PI/2,0,0]} position={[0,-.055,-15]} receiveShadow><planeGeometry args={[64,104]}/><meshStandardMaterial color="#c8d2d8" map={yardConcreteTex ?? undefined} roughness={.84} metalness={0.04}/></mesh>
+    <hemisphereLight args={['#f0f6fc','#6b7785',.68]}/><ambientLight intensity={.26}/>
+    <directionalLight position={[-28,46,24]} color="#fff9f0" intensity={2.15} castShadow shadow-mapSize={shadowSize} shadow-bias={-.0004} shadow-normalBias={.028} shadow-camera-near={8} shadow-camera-far={135} shadow-camera-left={-26} shadow-camera-right={26} shadow-camera-top={24} shadow-camera-bottom={-68}/>
+    <directionalLight position={[24,18,-22]} color="#dbeafe" intensity={.42}/>
+    <mesh rotation={[-Math.PI/2,0,0]} position={[0,-.055,-15]} receiveShadow><planeGeometry args={[64,104]}/><meshStandardMaterial color="#cfd7de" map={yardConcreteTex ?? undefined} roughness={.84} metalness={0.04}/></mesh>
     {/* marked two-way truck road and yard apron */}
-    <mesh rotation={[-Math.PI/2,0,0]} position={[ROAD_CENTER_X,-.045,ROAD_CENTER_Z]} receiveShadow><planeGeometry args={[ROAD_WIDTH,ROAD_LENGTH]}/><meshStandardMaterial color="#334155" map={roadAsphaltTex ?? undefined} roughness={.86}/></mesh>
+    <mesh rotation={[-Math.PI/2,0,0]} position={[ROAD_CENTER_X,-.045,ROAD_CENTER_Z]} receiveShadow><planeGeometry args={[ROAD_WIDTH,ROAD_LENGTH]}/><meshStandardMaterial color="#2e3740" map={roadAsphaltTex ?? undefined} roughness={.88}/></mesh>
     <InstancedMainRoadMarkings />
     {['TRUCK_UNLOADING','WORKER_APPROACHING','FORKLIFT_TO_TRUCK','PALLET_UNLOADING'].includes(props.demoState)&&<>
       <group position={[7.1,-.02,11.5]}>
@@ -1022,17 +1318,17 @@ function Campus({ props }: { props: Props }) {
       </group>
       <Label position={[7.1,2,11.5]} size={.2} bg="#ffffff" border="#d97706" color="#0f172a">{props.demoState==='TRUCK_UNLOADING'?'ĐIỂM HẠ PALLET':props.demoState==='PALLET_UNLOADING'?'XE NÂNG ĐANG NHẤC PALLET':'PALLET ĐÃ HẠ · CHỜ XE NÂNG'}</Label>
     </>}
-    {props.campusWarehouses.map((site,i)=><Warehouse key={site.id} site={site} index={i} onSelectItem={props.onSelectItem} selectedItemId={selectedId} onSelectZone={props.onSelectZone} selectedZone={props.selectedZone} activeSite={i===0||(props.transferMode&&props.campusWarehouses[i]?.id===props.destinationWarehouseId&&['DESTINATION_PALLET_PICKUP','IOT_CAMERA_IN_SIMULATED','WAITING_RECEIVE_CONFIRM','RECEIVED','MOVE_TO_STORAGE','STORED','COMPLETE'].includes(props.demoState))} demoState={props.demoState} paused={props.demoPaused} accessDoorState={i===0?props.accessDoorState:undefined} accessAlert={i===0 && props.demoState === 'IDLE' ? props.accessAlert : false} onSelectDoor={i===0?props.onSelectDoor:undefined} accessEmployeePhase={i===0?props.accessEmployeePhase:'IDLE'} accessEmployeeName={i===0?props.accessEmployeeName:undefined} onAccessMotionComplete={i===0?props.onAccessMotionComplete:undefined} speedMultiplier={props.speedMultiplier} targetsRef={i===0?targetsRef:undefined} transferMode={props.transferMode} fefoRiskBySku={i===0?props.fefoRiskBySku:undefined}/>)}
+    {props.campusWarehouses.map((site,i)=><Warehouse key={site.id} site={site} index={i} onSelectItem={props.onSelectItem} selectedItemId={selectedId} onSelectZone={props.onSelectZone} selectedZone={props.selectedZone} selectedWarehouse={site.id === props.selectedWarehouseId} onSelectWarehouse={props.onSelectWarehouse} activeSite={i===0||(props.transferMode&&props.campusWarehouses[i]?.id===props.destinationWarehouseId&&['DESTINATION_PALLET_PICKUP','IOT_CAMERA_IN_SIMULATED','WAITING_RECEIVE_CONFIRM','RECEIVED','MOVE_TO_STORAGE','STORED','COMPLETE'].includes(props.demoState))} demoState={props.demoState} paused={props.demoPaused} accessDoorState={i===0?props.accessDoorState:undefined} accessAlert={i===0 && props.demoState === 'IDLE' ? props.accessAlert : false} onSelectDoor={i===0?props.onSelectDoor:undefined} accessEmployeePhase={i===0?props.accessEmployeePhase:'IDLE'} accessEmployeeName={i===0?props.accessEmployeeName:undefined} onAccessMotionComplete={i===0?props.onAccessMotionComplete:undefined} speedMultiplier={props.speedMultiplier} targetsRef={i===0?targetsRef:undefined} transferMode={props.transferMode} fefoRiskBySku={i===0?props.fefoRiskBySku:undefined}/>)}
     <SurroundingWorld paused={props.demoPaused}/>
     <LogisticsYard/>{idle&&!props.demoPaused&&<YardTraffic enabled/>}
     <ActiveVehicles state={props.demoState} paused={props.demoPaused} runId={props.demoRunId} callback={props.onMotionComplete} product={props.demoProduct} inventory={props.demoInventory} transferMode={props.transferMode} destinationZ={props.transferMode?-Math.max(0,props.campusWarehouses.findIndex(site=>site.id===props.destinationWarehouseId))*28:0} speedMultiplier={props.speedMultiplier} targetsRef={targetsRef}/>
     <MapControls makeDefault enableRotate enableDamping dampingFactor={.075} panSpeed={1.1} rotateSpeed={0.8} zoomSpeed={1.05} minDistance={6.5} maxDistance={96} maxPolarAngle={Math.PI/2.18} target={[0,0,props.campusWarehouses.length > 1 ? -14*(props.campusWarehouses.length-1) : 2]}/>
-    <SceneCameraDirector phase={props.accessEmployeePhase ?? 'IDLE'} focus={!!props.accessFocus} demoState={props.demoState} transferMode={props.transferMode} campusCount={props.campusWarehouses.length} targetsRef={targetsRef} selectedZone={props.selectedZone} selectedItem={props.selectedItem}/>
+    <SceneCameraDirector phase={props.accessEmployeePhase ?? 'IDLE'} focus={!!props.accessFocus} demoState={props.demoState} transferMode={props.transferMode} campusCount={props.campusWarehouses.length} targetsRef={targetsRef} selectedZone={props.selectedZone} selectedItem={props.selectedItem} selectedWarehouseIndex={selectedWarehouseIndex}/>
   </>;
 }
 
 export const WarehouseTwinScene = memo(function WarehouseTwinScene(props: Props) {
-  return <Canvas shadows={{ type: THREE.PCFSoftShadowMap }} dpr={[1, 1.25]} camera={{position:props.campusWarehouses.length > 1 ? [34,36,22] : [26,24,32],fov:42,near:1.2,far:240}} gl={{antialias:true,alpha:false,powerPreference:'high-performance',toneMapping:THREE.ACESFilmicToneMapping,toneMappingExposure:0.96}}>
+  return <Canvas frameloop={props.demoPaused && props.demoState === 'IDLE' ? 'demand' : 'always'} shadows={{ type: THREE.PCFSoftShadowMap }} dpr={[1, 1.25]} camera={{position:props.campusWarehouses.length > 1 ? [34,36,22] : [26,24,32],fov:42,near:1.2,far:240}} gl={{antialias:true,alpha:false,powerPreference:'high-performance',toneMapping:THREE.ACESFilmicToneMapping,toneMappingExposure:0.96}}>
     <color attach="background" args={['#dbe5ee']}/>
     <Suspense fallback={null}><Campus props={props}/></Suspense>
   </Canvas>;
