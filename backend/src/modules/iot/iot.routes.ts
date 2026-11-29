@@ -178,6 +178,7 @@ iotRoutes.get('/iot/camera-latest.jpg', (_request, response) => {
     'Content-Type': 'image/jpeg',
     'Cache-Control': 'no-store, no-cache, must-revalidate',
     'Access-Control-Allow-Origin': '*',
+    'Cross-Origin-Resource-Policy': 'cross-origin',
   });
   response.send(latest.jpeg);
 });
@@ -207,6 +208,7 @@ iotRoutes.get('/iot/camera-stream', async (request, response) => {
             Connection: 'keep-alive',
             'X-Accel-Buffering': 'no',
             'Access-Control-Allow-Origin': '*',
+            'Cross-Origin-Resource-Policy': 'cross-origin',
           });
           response.flushHeaders();
           const reader = upstream.body.getReader();
@@ -267,6 +269,7 @@ iotRoutes.get('/iot/camera-stream', async (request, response) => {
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no',
     'Access-Control-Allow-Origin': '*',
+    'Cross-Origin-Resource-Policy': 'cross-origin',
   });
   response.flushHeaders();
   let closed = false;

@@ -164,7 +164,7 @@ export async function ingestAccessDoor(input: DoorInput, source: PhysicalSource 
   if (prior) return { duplicate: true, event: prior };
   const now = new Date();
   if (door.state === input.state) return { duplicate: true, event: null };
-  if (door.lastStateChangedAt && now.getTime() - door.lastStateChangedAt.getTime() < 500) throw new AppError(409, 'DOOR_DEBOUNCE_RETRY', 'Cảm biến cửa đổi trạng thái quá nhanh; gửi lại sau 0,5 giây.');
+  if (source === 'IOT_DEVICE' && door.lastStateChangedAt && now.getTime() - door.lastStateChangedAt.getTime() < 500) throw new AppError(409, 'DOOR_DEBOUNCE_RETRY', 'Cảm biến cửa đổi trạng thái quá nhanh; gửi lại sau 0,5 giây.');
   const grant = input.state === 'OPEN' ? await prisma.warehouseAccessEvent.findFirst({ where: { deviceId: device.id, doorId: door.id, eventType: 'ACCESS_GRANTED', source, consumedAt: null, occurredAt: { gte: recent(env.ACCESS_WINDOW_SECONDS, now) } }, orderBy: { occurredAt: 'desc' } }) : null;
   const authorized = !!grant;
   try {

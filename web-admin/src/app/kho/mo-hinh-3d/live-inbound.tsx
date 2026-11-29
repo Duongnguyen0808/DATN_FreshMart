@@ -696,7 +696,7 @@ export function LiveInbound({ section = 'scene' }: { section?: 'scene' | 'rfid' 
     return { text: 'RC522 sẵn sàng đọc thẻ', tone: 'neutral' };
   }, [access.phase, access.lastAccess]);
   return <main className="live-inbound">
-    {prepareOpen && <PrepareCameraDemo orders={orders} parcels={parcels} warehouses={warehouses} warehouseId={warehouseId} onWarehouseChange={id => { setLoadedWarehouse(''); setWarehouseId(id); }} onClose={() => { setPrepareOpen(false); void refresh(warehouseId).catch(e => setError(errorMessage(e))); }} onStart={parcel => { dismissedTagIds.current.clear(); demoSession.current = { parcel, started: Date.now() }; setPrepared(parcel); void refresh(warehouseId).catch(e => setError(errorMessage(e))); setPrepareOpen(false); setScanQueue([]); setQueue([]); setRun(n => n + 1); setPaused(false); setMovingEvent(null); setZone('receiving'); setMotion('TRUCK_APPROACHING'); }} />}
+    {prepareOpen && <PrepareCameraDemo orders={orders} parcels={parcels} warehouses={warehouses} warehouseId={warehouseId} onWarehouseChange={id => { setLoadedWarehouse(''); setWarehouseId(id); }} onClose={() => { setPrepareOpen(false); void refresh(warehouseId).catch(e => setError(errorMessage(e))); }} onStart={parcel => { dismissedTagIds.current.clear(); demoSession.current = { parcel, started: Date.now() - 10_000 }; setPrepared(parcel); void refresh(warehouseId).catch(e => setError(errorMessage(e))); setPrepareOpen(false); setScanQueue([]); setQueue([]); setRun(n => n + 1); setPaused(false); setMovingEvent(null); setZone('receiving'); setMotion('TRUCK_APPROACHING'); }} />}
     {setupOpen && (
       <div className="ui-modal" role="presentation">
         <div
