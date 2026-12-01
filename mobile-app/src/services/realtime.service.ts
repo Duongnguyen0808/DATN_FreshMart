@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 import { io, Socket } from 'socket.io-client';
 import { useQueryClient } from '@tanstack/react-query';
-import { getApiBaseUrl, getStoredTokens } from './api';
+import { ensureFreshMobileSession, getApiBaseUrl, getStoredTokens } from './api';
 import { triggerScanSuccessFeedback } from './audio.service';
 
 let sharedSocket: Socket | null = null;
@@ -19,7 +20,7 @@ export async function getSharedMobileSocket(): Promise<Socket> {
     disconnectTimer = null;
   }
 
-  if (!sharedSocket || !sharedSocket.connected) {
+  if (!sharedSocket) {
     const origin = getSocketOrigin();
     const { accessToken } = await getStoredTokens();
 
@@ -27,8 +28,9 @@ export async function getSharedMobileSocket(): Promise<Socket> {
       auth: { token: accessToken || '' },
       transports: ['websocket', 'polling'],
       reconnection: true,
-      reconnectionDelay: 2000,
-      reconnectionAttempts: 20,
+      reconnectionDelay: 1500,
+      reconnectionDelayMax: 10000,
+      reconnectionAttempts: Infinity,
       timeout: 10000,
     });
 
@@ -43,9 +45,24 @@ export async function getSharedMobileSocket(): Promise<Socket> {
     sharedSocket.on('connect_error', (err) => {
       console.warn('⚡ [Realtime] Socket connect error:', err.message);
     });
+  } else if (!sharedSocket.connected) {
+    const { accessToken } = await getStoredTokens();
+    sharedSocket.auth = { token: accessToken || '' };
+    sharedSocket.connect();
   }
 
   return sharedSocket;
+}
+
+export async function reconnectRealtimeWithFreshSession(): Promise<void> {
+  const token = await ensureFreshMobileSession().catch(() => null);
+  if (!sharedSocket) return;
+  if (token) {
+    sharedSocket.auth = { token };
+  }
+  if (!sharedSocket.connected) {
+    sharedSocket.connect();
+  }
 }
 
 export function subscribeToRealtimeEvent<T = any>(
@@ -156,7 +173,25 @@ export function useRealtimeSync() {
       unsubs.push(() => socket.off('ops:incident', onOpsIncident));
     });
 
+    let appStateCurrent: string = AppState.currentState ?? 'active';
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      const wasBackground = appStateCurrent === 'background' || appStateCurrent === 'inactive';
+      appStateCurrent = nextState;
+      if (wasBackground && nextState === 'active') {
+        void reconnectRealtimeWithFreshSession().then(() => {
+          queryClient.invalidateQueries({ queryKey: ['iot-monitor'] });
+          queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+          queryClient.invalidateQueries({ queryKey: ['fefo-alerts'] });
+          queryClient.invalidateQueries({ queryKey: ['shortage-alerts'] });
+          queryClient.invalidateQueries({ queryKey: ['daily-checklist'] });
+          queryClient.invalidateQueries({ queryKey: ['quick-stocktakes'] });
+          queryClient.invalidateQueries({ queryKey: ['incident-reports'] });
+        });
+      }
+    });
+
     return () => {
+      appStateSub.remove();
       unsubs.forEach((u) => u());
     };
   }, [queryClient]);

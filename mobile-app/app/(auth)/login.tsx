@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -8,7 +8,6 @@ import {
   ScrollView,
   TouchableOpacity,
   Modal,
-  Alert,
   Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,23 +18,108 @@ import { Input } from '../../src/components/ui/Input';
 import { useAppDialog } from '../../src/components/ui/AppDialog';
 import { useAuth } from '../../src/contexts/auth-context';
 import { getApiBaseUrl, setApiBaseUrl, DEFAULT_API_URL } from '../../src/services/api';
+import {
+  authenticateWithBiometrics,
+  clearSavedCredentials,
+  getBiometricCapabilities,
+  getLastSavedEmail,
+  getSavedCredentials,
+  isBiometricLoginEnabled,
+  type BiometricCapability,
+  type SavedCredentials,
+} from '../../src/services/biometric-auth.service';
 
 const LOGO_IMG = require('../../assets/logo.png');
 
 export default function LoginScreen() {
-  const { login } = useAuth();
+  const { login, justLoggedOut } = useAuth();
   const dialog = useAppDialog();
   const insets = useSafeAreaInsets();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [bioLoading, setBioLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [emailError, setEmailError] = useState('');
   const [passwordError, setPasswordError] = useState('');
+  const [savedCreds, setSavedCreds] = useState<SavedCredentials | null>(null);
+  const [bioCap, setBioCap] = useState<BiometricCapability | null>(null);
+  const [bioEnabled, setBioEnabled] = useState(true);
+  const didAutoPromptRef = useRef(false);
 
   // Dev-only server URL settings modal
   const [showServerModal, setShowServerModal] = useState(false);
   const [serverUrl, setServerUrl] = useState(getApiBaseUrl());
+
+  const runBiometricLogin = async (creds: SavedCredentials, cap: BiometricCapability) => {
+    if (bioLoading || loading) return;
+    setErrorMsg('');
+    setBioLoading(true);
+    try {
+      const authRes = await authenticateWithBiometrics(cap.label);
+      if (!authRes.success) {
+        if (authRes.error && !/user_cancel|system_cancel|app_cancel/i.test(authRes.error)) {
+          setErrorMsg(`Chưa xác thực được bằng ${cap.label}. Bạn có thể thử lại hoặc nhập mật khẩu.`);
+        }
+        return;
+      }
+      await login(creds.email, creds.password);
+    } catch (err: any) {
+      let friendly = err?.message || 'Đăng nhập không thành công. Kiểm tra lại thông tin.';
+      if (err?.status === 401 || /invalid|unauthorized|sai|không đúng/i.test(friendly)) {
+        friendly = 'Mật khẩu đã lưu không còn khớp (có thể vừa đổi mật khẩu). Vui lòng nhập mật khẩu mới.';
+        await clearSavedCredentials();
+        setSavedCreds(null);
+      } else if (err?.status === 0 || err?.code === 'NETWORK_ERROR') {
+        friendly = `Không thể kết nối máy chủ (${getApiBaseUrl()}). Hãy kiểm tra Wi-Fi hoặc cấu hình máy chủ.`;
+      }
+      setErrorMsg(friendly);
+    } finally {
+      setBioLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      const [creds, lastEmail, cap, enabled] = await Promise.all([
+        getSavedCredentials(),
+        getLastSavedEmail(),
+        getBiometricCapabilities(),
+        isBiometricLoginEnabled(),
+      ]);
+      if (!mounted) return;
+      if (creds) setSavedCreds(creds);
+      if (creds?.email || lastEmail) {
+        setEmail((prev) => prev || creds?.email || lastEmail || '');
+      }
+      setBioCap(cap);
+      setBioEnabled(enabled);
+
+      if (
+        creds &&
+        enabled &&
+        cap.supported &&
+        cap.enrolled &&
+        !justLoggedOut &&
+        !didAutoPromptRef.current
+      ) {
+        didAutoPromptRef.current = true;
+        void runBiometricLogin(creds, cap);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [justLoggedOut]);
+
+  const handleClearSavedAccount = async () => {
+    await clearSavedCredentials();
+    setSavedCreds(null);
+    setEmail('');
+    setPassword('');
+    setErrorMsg('');
+  };
 
   const handleLogin = async () => {
     const trimmedEmail = email.trim();
@@ -157,6 +241,8 @@ export default function LoginScreen() {
               keyboardType="email-address"
               autoCapitalize="none"
               autoCorrect={false}
+              autoComplete="email"
+              textContentType="username"
               leftIcon="mail-outline"
             />
 
@@ -171,6 +257,8 @@ export default function LoginScreen() {
               }}
               error={passwordError}
               secureTextEntry
+              autoComplete="password"
+              textContentType="password"
               leftIcon="lock-closed-outline"
             />
 
@@ -178,9 +266,45 @@ export default function LoginScreen() {
               title="Đăng nhập"
               onPress={handleLogin}
               loading={loading}
+              disabled={bioLoading}
               size="lg"
               style={styles.submitBtn}
             />
+
+            {savedCreds && bioCap?.supported && bioCap?.enrolled && bioEnabled ? (
+              <TouchableOpacity
+                style={styles.biometricBtn}
+                onPress={() => void runBiometricLogin(savedCreds, bioCap)}
+                disabled={bioLoading || loading}
+                activeOpacity={0.8}
+              >
+                <Ionicons
+                  name={bioCap.hasFace ? 'scan-outline' : 'finger-print-outline'}
+                  size={20}
+                  color={Colors.primary}
+                />
+                <Text style={styles.biometricBtnText}>
+                  {bioLoading
+                    ? `Đang xác thực ${bioCap.label}…`
+                    : `Đăng nhập bằng ${bioCap.label} (${savedCreds.email})`}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
+            <View style={styles.saveHintRow}>
+              <Ionicons name="shield-checkmark-outline" size={14} color={Colors.primary} />
+              <Text style={styles.saveHintText}>
+                {Platform.OS === 'web'
+                  ? 'Trên điện thoại, tài khoản được tự động lưu an toàn để mở khóa bằng khuôn mặt.'
+                  : 'Tài khoản & mật khẩu tự động lưu an toàn vào máy để quét khuôn mặt đăng nhập.'}
+              </Text>
+            </View>
+
+            {savedCreds ? (
+              <TouchableOpacity style={styles.switchAccountBtn} onPress={handleClearSavedAccount}>
+                <Text style={styles.switchAccountText}>Dùng tài khoản khác</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
 
           {/* Discreet Dev Server Config Link (only in __DEV__) */}
@@ -310,6 +434,50 @@ const styles = StyleSheet.create({
   },
   submitBtn: {
     marginTop: 6,
+  },
+  biometricBtn: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: Radius.control,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primarySoft,
+  },
+  biometricBtnText: {
+    fontSize: Typography.sizes.sm,
+    fontWeight: Typography.weights.semibold,
+    color: Colors.primaryDark,
+    flexShrink: 1,
+  },
+  saveHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.borderSoft,
+  },
+  saveHintText: {
+    flex: 1,
+    fontSize: 11.5,
+    color: Colors.muted,
+    lineHeight: 16,
+  },
+  switchAccountBtn: {
+    alignItems: 'center',
+    marginTop: 8,
+    paddingVertical: 4,
+  },
+  switchAccountText: {
+    fontSize: 12,
+    color: Colors.primary,
+    fontWeight: Typography.weights.medium,
   },
   devLink: {
     flexDirection: 'row',

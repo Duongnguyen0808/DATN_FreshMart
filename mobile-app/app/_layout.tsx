@@ -7,6 +7,7 @@ import * as Notifications from 'expo-notifications';
 import { AuthProvider, useAuth } from '../src/contexts/auth-context';
 import { loadUserPreferences } from '../src/services/preferences.service';
 import { ensureNotificationPermissions } from '../src/services/notification.service';
+import { registerBackgroundSyncTask } from '../src/services/background.service';
 import { useRealtimeSync } from '../src/services/realtime.service';
 import { ToastProvider } from '../src/components/ui/Toast';
 import { AppDialogProvider } from '../src/components/ui/AppDialog';
@@ -17,7 +18,8 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: 1,
-      staleTime: 1000 * 60,
+      staleTime: 1000 * 60 * 5,
+      gcTime: 1000 * 60 * 60 * 12,
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
     },
@@ -35,6 +37,7 @@ function RootNavigation() {
   useEffect(() => {
     void loadUserPreferences();
     void ensureNotificationPermissions();
+    void registerBackgroundSyncTask();
 
     if (Platform.OS === 'web') return;
 

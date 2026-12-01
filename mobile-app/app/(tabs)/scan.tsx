@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,10 +9,11 @@ import {
   TextInput,
   ActivityIndicator,
   Animated,
+  AppState,
   Easing,
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Radius, Typography, Shadows } from '../../src/constants/theme';
 import { Header } from '../../src/components/ui/Header';
@@ -32,6 +33,22 @@ export default function ScanScreen() {
   const dialog = useAppDialog();
   const { user, activeStore } = useAuth();
   const [permission, requestPermission] = useCameraPermissions();
+  const [isFocused, setIsFocused] = useState(true);
+  const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
+
+  useFocusEffect(
+    useCallback(() => {
+      setIsFocused(true);
+      return () => setIsFocused(false);
+    }, [])
+  );
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      setIsAppActive(state === 'active');
+    });
+    return () => sub.remove();
+  }, []);
   const [torch, setTorch] = useState(false);
   const [scannedData, setScannedData] = useState<string | null>(null);
   const [productDetail, setProductDetail] = useState<ProductStockDetail | null>(null);
@@ -191,6 +208,7 @@ export default function ScanScreen() {
         <CameraView
           style={StyleSheet.absoluteFill}
           facing="back"
+          active={isAppActive && isFocused && !scannedData}
           enableTorch={torch}
           barcodeScannerSettings={{
             barcodeTypes: [

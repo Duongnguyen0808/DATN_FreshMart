@@ -344,6 +344,29 @@
     flex-shrink: 0 !important;
   }
 
+  body.retail-ui .hm-back-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 5px !important;
+    height: 36px !important;
+    padding: 0 12px !important;
+    border-radius: 10px !important;
+    background: rgba(255, 255, 255, 0.92) !important;
+    border: 1px solid #bce4dc !important;
+    color: #0d7a73 !important;
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
+    white-space: nowrap !important;
+    cursor: pointer !important;
+    transition: background 140ms ease, border-color 140ms ease, transform 140ms ease !important;
+  }
+  body.retail-ui .hm-back-btn:hover {
+    background: #ffffff !important;
+    border-color: #0d9488 !important;
+    color: #085f59 !important;
+    transform: translateY(-1px) !important;
+  }
+
   body.retail-ui .wm-top-pos-btn {
     display: inline-flex !important;
     align-items: center !important;

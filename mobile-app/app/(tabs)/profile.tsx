@@ -25,6 +25,14 @@ import {
   saveUserPreferences,
   UserPreferences,
 } from '../../src/services/preferences.service';
+import {
+  clearSavedCredentials,
+  getBiometricCapabilities,
+  getSavedCredentials,
+  isBiometricLoginEnabled,
+  setBiometricLoginEnabled,
+  type BiometricCapability,
+} from '../../src/services/biometric-auth.service';
 import { getRoleDisplayName } from '../../src/utils/rbac';
 import { Store } from '../../src/types';
 
@@ -43,9 +51,21 @@ export default function ProfileScreen() {
     hapticsEnabled: true,
     notificationsEnabled: true,
   });
+  const [bioCap, setBioCap] = useState<BiometricCapability | null>(null);
+  const [bioEnabled, setBioEnabled] = useState(true);
+  const [hasSavedCreds, setHasSavedCreds] = useState(false);
 
   useEffect(() => {
     loadUserPreferences().then(setPrefs);
+    Promise.all([
+      getBiometricCapabilities(),
+      isBiometricLoginEnabled(),
+      getSavedCredentials(),
+    ]).then(([cap, enabled, creds]) => {
+      setBioCap(cap);
+      setBioEnabled(enabled);
+      setHasSavedCreds(!!creds);
+    });
   }, []);
 
   const updatePref = async (patch: Partial<UserPreferences>) => {
@@ -163,6 +183,71 @@ export default function ProfileScreen() {
               thumbColor="#FFFFFF"
             />
           </View>
+          {bioCap?.supported && (
+            <>
+              <View style={styles.divider} />
+              <View style={styles.row}>
+                <Ionicons
+                  name={bioCap.hasFace ? 'scan-outline' : 'finger-print-outline'}
+                  size={18}
+                  color={Colors.primary}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle}>Đăng nhập bằng {bioCap.label}</Text>
+                  <Text style={styles.rowSub}>
+                    {bioCap.enrolled
+                      ? hasSavedCreds
+                        ? 'Đã lưu tài khoản an toàn trên thiết bị'
+                        : 'Sẽ tự động lưu khi đăng nhập lần tới'
+                      : `Chưa bật ${bioCap.label} trong Cài đặt điện thoại`}
+                  </Text>
+                </View>
+                <Switch
+                  value={bioEnabled}
+                  disabled={!bioCap.enrolled}
+                  onValueChange={async (v) => {
+                    setBioEnabled(v);
+                    await setBiometricLoginEnabled(v);
+                    showToast({
+                      variant: 'info',
+                      message: v
+                        ? `Đã bật đăng nhập bằng ${bioCap.label}.`
+                        : `Đã tắt tự động đăng nhập bằng ${bioCap.label}.`,
+                    });
+                  }}
+                  trackColor={{ false: Colors.border, true: Colors.primary }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
+              {hasSavedCreds && (
+                <>
+                  <View style={styles.divider} />
+                  <TouchableOpacity
+                    style={styles.row}
+                    onPress={() => {
+                      dialog.confirm({
+                        title: 'Xóa tài khoản đã lưu',
+                        message: 'Thiết bị sẽ không tự điền hay đăng nhập nhanh bằng khuôn mặt cho đến khi bạn đăng nhập lại.',
+                        confirmText: 'Xóa',
+                        cancelText: 'Giữ lại',
+                        destructive: true,
+                        onConfirm: async () => {
+                          await clearSavedCredentials();
+                          setHasSavedCreds(false);
+                          showToast({ variant: 'info', message: 'Đã xóa tài khoản đã lưu trên thiết bị.' });
+                        },
+                      });
+                    }}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={Colors.danger} />
+                    <Text style={[styles.rowTitle, { flex: 1, color: Colors.danger }]}>
+                      Xóa tài khoản đã lưu trên máy
+                    </Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </>
+          )}
         </Card>
 
         {/* Developer Settings (Only __DEV__ or globalAccess) */}

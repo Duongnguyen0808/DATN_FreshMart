@@ -5,6 +5,7 @@ const paths: Record<string, string> = {
   scan: 'M4 8V6a2 2 0 0 1 2-2h2 M16 4h2a2 2 0 0 1 2 2v2 M20 16v2a2 2 0 0 1-2 2h-2 M8 20H6a2 2 0 0 1-2-2v-2 M7 12h10',
   layers: 'M12 2L2 7l10 5 10-5-10-5z M2 12l10 5 10-5 M2 17l10 5 10-5',
   arrowUpRight: 'M7 17L17 7 M8 7h9v9',
+  arrowLeft: 'M19 12H5 M12 19l-7-7 7-7',
   lightning: 'M13 2L3 14h8l-1 8 10-12h-8l1-8z',
   trophy: 'M6 9H4a2 2 0 0 1-2-2V5h4 M18 9h2a2 2 0 0 0 2-2V5h-4 M6 4h12v5a6 6 0 0 1-12 0V4z M12 15v5 M8 20h8',
   pulse: 'M22 12h-4l-3 9L9 3l-3 9H2',

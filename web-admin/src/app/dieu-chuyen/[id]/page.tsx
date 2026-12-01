@@ -1,5 +1,6 @@
 'use client';
 import { ProductIdentity } from '../../../components/ui/product-image';
+import { SmartBackLink } from '../../../components/ui/back-button';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -86,7 +87,7 @@ export default function TransferDetail() {
   return (
     <div className="suite-page transfer-detail-page">
       <div className="detail-back">
-        <Link href="/dieu-chuyen">‹ Quay lại danh sách điều chuyển</Link>
+        <SmartBackLink fallbackHref="/dieu-chuyen" label="‹ Quay lại trang trước" />
       </div>
 
       <PageHeader

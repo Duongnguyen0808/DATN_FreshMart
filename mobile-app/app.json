@@ -14,7 +14,16 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.freshmart.retail.ops",
       "infoPlist": {
-        "NSCameraUsageDescription": "FreshMart sử dụng camera iPhone để quét mã vạch sản phẩm và mã QR lô hàng tại kho."
+        "NSCameraUsageDescription": "FreshMart sử dụng camera iPhone để quét mã vạch sản phẩm và mã QR lô hàng tại kho.",
+        "NSFaceIDUsageDescription": "FreshMart Ops sử dụng Face ID để xác thực và tự động đăng nhập bằng tài khoản đã lưu trên thiết bị.",
+        "UIBackgroundModes": [
+          "fetch",
+          "processing",
+          "remote-notification"
+        ],
+        "BGTaskSchedulerPermittedIdentifiers": [
+          "com.freshmart.retail.ops.background-sync"
+        ]
       }
     },
     "android": {
@@ -28,7 +37,11 @@
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.WAKE_LOCK",
+        "android.permission.RECEIVE_BOOT_COMPLETED"
       ]
     },
     "web": {
@@ -44,7 +57,14 @@
         {
           "cameraPermission": "FreshMart sử dụng camera iPhone để quét mã vạch sản phẩm và mã QR lô hàng tại kho."
         }
-      ]
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "FreshMart Ops sử dụng Face ID để xác thực và tự động đăng nhập bằng tài khoản đã lưu trên thiết bị."
+        }
+      ],
+      "expo-background-task"
     ],
     "extra": {
       "router": {

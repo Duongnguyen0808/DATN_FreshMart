@@ -120,32 +120,69 @@ export class ApiError extends Error {
   }
 }
 
-async function refreshAccessToken(): Promise<string | null> {
+let refreshInFlight: Promise<string | null> | null = null;
+
+function isTokenExpiredOrExpiringSoon(token: string, bufferSeconds = 60): boolean {
   try {
-    const refreshToken = await getStorageItem(REFRESH_TOKEN_KEY);
-    if (!refreshToken) return null;
-
-    const response = await fetch(`${currentBaseUrl}/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client: 'mobile', refreshToken }),
-    });
-
-    if (!response.ok) {
-      await clearAuthTokens();
-      if (onUnauthorizedCallback) onUnauthorizedCallback();
-      return null;
-    }
-
-    const json = await response.json();
-    if (json.success && json.data?.accessToken) {
-      await saveAuthTokens(json.data.accessToken, json.data.refreshToken || refreshToken);
-      return json.data.accessToken;
-    }
-    return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const json = typeof atob === 'function' ? atob(padded) : '';
+    if (!json) return false;
+    const payload = JSON.parse(json) as { exp?: number };
+    if (!payload.exp) return false;
+    return payload.exp * 1000 <= Date.now() + bufferSeconds * 1000;
   } catch {
-    return null;
+    return false;
   }
+}
+
+export async function refreshAccessToken(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const refreshToken = await getStorageItem(REFRESH_TOKEN_KEY);
+      if (!refreshToken) return null;
+
+      const response = await fetch(`${currentBaseUrl}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client: 'mobile', refreshToken }),
+      });
+
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          await clearAuthTokens();
+          if (onUnauthorizedCallback) onUnauthorizedCallback();
+        }
+        return null;
+      }
+
+      const json = await response.json();
+      if (json.success && json.data?.accessToken) {
+        await saveAuthTokens(json.data.accessToken, json.data.refreshToken || refreshToken);
+        return json.data.accessToken as string;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+export async function ensureFreshMobileSession(): Promise<string | null> {
+  const { accessToken, refreshToken } = await getStoredTokens();
+  if (!accessToken && !refreshToken) return null;
+  if (accessToken && !isTokenExpiredOrExpiringSoon(accessToken)) {
+    return accessToken;
+  }
+  return refreshAccessToken();
 }
 
 export async function apiClient<T>(

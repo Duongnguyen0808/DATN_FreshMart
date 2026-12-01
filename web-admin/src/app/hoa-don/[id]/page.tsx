@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { Protected, useAuth } from '../../../components/auth-provider';
 import { ActionButton } from '../../../components/ui/action-button';
+import { SmartBackLink } from '../../../components/ui/back-button';
 import { ProductImage } from '../../../components/ui/product-image';
 import { StatusBadge } from '../../../components/ui/status-badge';
 import { useToast } from '../../../components/ui/toast-provider';
@@ -163,7 +164,7 @@ function InvoiceDetail() {
   return (
     <div className="suite-page invoice-detail-page">
       <div className="detail-back">
-        <Link href="/hoa-don">‹ Quay lại danh sách hóa đơn</Link>
+        <SmartBackLink fallbackHref="/hoa-don" label="‹ Quay lại trang trước" />
       </div>
       <header className="detail-heading">
         <div>

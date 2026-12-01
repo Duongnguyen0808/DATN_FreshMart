@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import type { User } from '../lib/auth-api';
 import { Icon } from './ui/icon';
+import { NavHistoryTracker, useSmartBack } from './ui/back-button';
 import { scoreViMatch } from '../lib/vn-search';
 
 export const demoBranches = ['CN Ba Đình (Hà Nội)', 'CN Quận 1 (TP.HCM)', 'CN Cầu Giấy (Hà Nội)', 'CN Hải Châu (Đà Nẵng)', 'CN Thảo Điền (TP.HCM)'];
@@ -209,6 +210,7 @@ export function AppShell({ children, user, onLogout, preview = false }: { childr
   const [accountOpen, setAccountOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
+  const { canGoBack, goBack } = useSmartBack('/');
 
   const headerRef = useRef<HTMLElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -352,6 +354,7 @@ export function AppShell({ children, user, onLogout, preview = false }: { childr
 
   return (
     <Context.Provider value={{ branch, showDetail }}>
+      <NavHistoryTracker />
       <div data-area={area} className={`app-shell commerce-shell wm-horizontal${mobileOpen ? ' wm-drawer-open' : ''}`}>
         {mobileOpen && (
           <button
@@ -460,6 +463,18 @@ export function AppShell({ children, user, onLogout, preview = false }: { childr
               </div>
 
               <div className="hm-tools">
+                {canGoBack && (
+                  <button
+                    type="button"
+                    className="hm-back-btn"
+                    title="Quay lại trang trước"
+                    onClick={goBack}
+                  >
+                    <Icon name="arrowLeft" size={15} />
+                    <span>Quay lại</span>
+                  </button>
+                )}
+
                 <Link href="/hoa-don/tao" className="wm-top-pos-btn" title="Tạo đơn bán hàng tại quầy">
                   <Icon name="add" size={15} />
                   <span>Bán hàng POS</span>

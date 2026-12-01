@@ -11,6 +11,7 @@ import {
   saveActiveStoreId,
   getActiveStoreId,
 } from '../services/api';
+import { saveLoginCredentials } from '../services/biometric-auth.service';
 
 const USER_STORAGE_KEY = 'freshmart_user_profile';
 
@@ -19,6 +20,7 @@ interface AuthContextType {
   activeStore: Store | null;
   isLoading: boolean;
   isAuthenticated: boolean;
+  justLoggedOut: boolean;
   login: (email: string, password: string) => Promise<CurrentUser>;
   logout: () => Promise<void>;
   switchStore: (store: Store) => Promise<void>;
@@ -31,6 +33,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [activeStore, setActiveStore] = useState<Store | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [justLoggedOut, setJustLoggedOut] = useState(false);
 
   useEffect(() => {
     async function bootstrap() {
@@ -105,7 +108,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       await saveAuthTokens(result.accessToken, result.refreshToken);
       await setStorageItem(USER_STORAGE_KEY, JSON.stringify(result.user));
+      await saveLoginCredentials(email, password);
 
+      setJustLoggedOut(false);
       setUser(result.user);
 
       const defaultStore = result.user.stores[0] || null;
@@ -126,6 +131,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       await clearAuthTokens();
       await deleteStorageItem(USER_STORAGE_KEY);
+      setJustLoggedOut(true);
       setUser(null);
       setActiveStore(null);
     }
@@ -149,6 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         activeStore,
         isLoading,
         isAuthenticated: !!user,
+        justLoggedOut,
         login,
         logout,
         switchStore,

@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../../../components/auth-provider';
 import { SupplierFormFields, supplierInput } from '../../../components/suppliers/supplier-form-fields';
 import { ActionButton, ActionLink } from '../../../components/ui/action-button';
+import { SmartBackLink } from '../../../components/ui/back-button';
 import { CurrencyInput } from '../../../components/ui/currency-input';
 import { StatusBadge } from '../../../components/ui/status-badge';
 import { TabBar, type TabItem } from '../../../components/ui/tab-bar';
@@ -86,7 +87,7 @@ export default function SupplierDetail() {
   };
 
   return <div className="suite-page supplier-detail-page">
-    <div className="detail-back"><Link href="/nha-cung-cap">‹ Quay lại danh sách nhà cung cấp</Link></div>
+    <div className="detail-back"><SmartBackLink fallbackHref="/nha-cung-cap" label="‹ Quay lại trang trước" /></div>
     <header className="detail-heading"><div><div className="breadcrumb">Mua hàng <span>›</span> Nhà cung cấp <span>›</span> {row.code}</div><h1>{row.name}</h1><p>{row.code}</p></div><div><StatusBadge tone={row.active ? 'green' : 'red'}>{row.active ? 'Đang hợp tác' : 'Ngừng hợp tác'}</StatusBadge>{canManage && <><ActionButton tone="edit" onClick={() => setEditing(true)}>Sửa hồ sơ</ActionButton><ActionButton tone={row.active ? 'danger' : 'approve'} disabled={busy} onClick={changeStatus}>{row.active ? 'Ngừng hợp tác' : 'Kích hoạt lại'}</ActionButton></>}</div></header>
     <TabBar className="detail-section-tabs" value={tab} onChange={setTab} label="Nội dung hồ sơ nhà cung cấp" items={tabs.map(item => ({ ...item, count: item.value === 'payables' ? payables.filter(value => value.outstandingAmount > 0).length : item.value === 'purchases' ? orders.length : undefined }))}/>
 

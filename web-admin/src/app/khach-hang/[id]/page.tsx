@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { Protected, useAuth } from '../../../components/auth-provider';
 import { ActionButton, ActionLink } from '../../../components/ui/action-button';
+import { SmartBackLink } from '../../../components/ui/back-button';
 import { CurrencyInput } from '../../../components/ui/currency-input';
 import { Icon } from '../../../components/ui/icon';
 import { MetricCard, MetricGrid } from '../../../components/ui/metric-card';
@@ -76,7 +77,7 @@ function CustomerDetailPage() {
   };
 
   if (loading) return <div className="suite-page"><p role="status">Đang tải hồ sơ khách hàng…</p></div>;
-  if (error || !customer) return <div className="suite-page"><div className="ui-error" role="alert">{error || 'Không tìm thấy khách hàng.'} <button onClick={load}>Thử lại</button></div><p className="detail-back"><Link href="/khach-hang">‹ Quay lại danh sách</Link></p></div>;
+  if (error || !customer) return <div className="suite-page"><div className="ui-error" role="alert">{error || 'Không tìm thấy khách hàng.'} <button onClick={load}>Thử lại</button></div><p className="detail-back"><SmartBackLink fallbackHref="/khach-hang" label="‹ Quay lại trang trước" /></p></div>;
 
   const selectedAllocations = receivables.filter(row => (allocations[row.id] ?? 0) > 0).map(row => ({ receivableId: row.id, amount: allocations[row.id]! }));
   const paymentTotal = selectedAllocations.reduce((sum, row) => sum + row.amount, 0);
@@ -94,7 +95,7 @@ function CustomerDetailPage() {
   };
 
   return <div className="suite-page customer-detail-page">
-    <p className="detail-back"><Link href="/khach-hang">‹ Quay lại danh sách khách hàng</Link></p>
+    <p className="detail-back"><SmartBackLink fallbackHref="/khach-hang" label="‹ Quay lại trang trước" /></p>
     <header className="detail-heading"><div><div className="breadcrumb">Bán hàng <span>›</span> Khách hàng <span>›</span> {customer.code}</div><h1>{customer.name}</h1><p>{customer.code} · Khách vãng lai · Hồ sơ cập nhật lúc {dateTime(customer.updatedAt)}</p></div><div><StatusBadge tone="green">Khách vãng lai</StatusBadge></div></header>
 
     <MetricGrid className="detail-kpis" label="Chỉ số khách hàng"><MetricCard tone="blue" label="TỔNG ĐƠN ĐÃ HOÀN TẤT" icon={<Icon name="receipt" />} value={customer.summary.orderCount} caption="Tính trên toàn bộ lịch sử" /><MetricCard tone="green" label="TỔNG CHI TIÊU" icon={<Icon name="wallet" />} value={money(customer.summary.totalSpent)} caption="Không tính hóa đơn đã hủy" /><MetricCard tone="violet" label="GIÁ TRỊ ĐƠN TRUNG BÌNH" icon={<Icon name="chart" />} value={money(customer.summary.orderCount ? customer.summary.totalSpent / customer.summary.orderCount : 0)} caption="Theo các đơn hoàn tất" /><MetricCard tone="violet" label="LẦN MUA GẦN NHẤT" icon={<Icon name="clock" />} value={dateTime(customer.summary.lastPurchaseAt)} caption="Thời điểm hoàn tất hóa đơn" /></MetricGrid>

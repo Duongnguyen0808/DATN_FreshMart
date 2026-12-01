@@ -8,6 +8,7 @@ import { errorMessage } from '../../../lib/auth-api';
 import * as productsApi from '../../../lib/products-api';
 import { useAuth } from '../../../components/auth-provider';
 import { ActionButton } from '../../../components/ui/action-button';
+import { SmartBackLink } from '../../../components/ui/back-button';
 import { CurrencyInput } from '../../../components/ui/currency-input';
 import { CategoryBadge } from '../../../components/products/category-badge';
 import { MetricCard, MetricGrid } from '../../../components/ui/metric-card';
@@ -100,10 +101,10 @@ export default function ProductDetail() {
   };
 
   if (loading) return <div className="detail-screen"><p role="status">Đang tải chi tiết sản phẩm…</p></div>;
-  if (!product) return <div className="detail-screen"><Link href="/san-pham">← Quy cách và barcode</Link><div className="ui-error" role="alert">{error || 'Không tìm thấy sản phẩm.'}</div></div>;
+  if (!product) return <div className="detail-screen"><div className="detail-back"><SmartBackLink fallbackHref="/san-pham" label="← Quay lại trang trước" /></div><div className="ui-error" role="alert">{error || 'Không tìm thấy sản phẩm.'}</div></div>;
 
   return <div className="detail-screen product-detail-page">
-    <div className="detail-back"><Link href="/san-pham">← Quay lại danh sách sản phẩm</Link></div>
+    <div className="detail-back"><SmartBackLink fallbackHref="/san-pham" label="← Quay lại trang trước" /></div>
     <header className="detail-heading product-detail-hero">
       <div className="product-detail-title">
         <div className="product-detail-image">{product.imageUrl ? <img src={product.imageUrl} alt={product.name} /> : <span>{product.name.charAt(0)}</span>}</div>
