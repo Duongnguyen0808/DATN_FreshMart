@@ -1,6 +1,14 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-import * as LocalAuthentication from 'expo-local-authentication';
+
+function getLocalAuth(): typeof import('expo-local-authentication') | null {
+  if (Platform.OS === 'web') return null;
+  try {
+    return require('expo-local-authentication') as typeof import('expo-local-authentication');
+  } catch {
+    return null;
+  }
+}
 
 const CREDENTIAL_KEY = 'freshmart_biometric_credentials';
 const BIOMETRIC_ENABLED_KEY = 'freshmart_biometric_enabled';
@@ -127,7 +135,8 @@ export async function setBiometricLoginEnabled(enabled: boolean): Promise<void> 
 }
 
 export async function getBiometricCapabilities(): Promise<BiometricCapability> {
-  if (Platform.OS === 'web') {
+  const LocalAuthentication = getLocalAuth();
+  if (!LocalAuthentication) {
     return { supported: false, enrolled: false, hasFace: false, hasFingerprint: false, label: 'Sinh trắc học' };
   }
   try {
@@ -161,7 +170,8 @@ export async function getBiometricCapabilities(): Promise<BiometricCapability> {
 }
 
 export async function authenticateWithBiometrics(label = 'Khuôn mặt'): Promise<{ success: boolean; error?: string }> {
-  if (Platform.OS === 'web') {
+  const LocalAuthentication = getLocalAuth();
+  if (!LocalAuthentication) {
     return { success: false, error: 'Đăng nhập sinh trắc học chỉ hỗ trợ trên thiết bị iOS và Android.' };
   }
   try {

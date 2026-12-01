@@ -1,12 +1,30 @@
 import { Platform } from 'react-native';
-import * as TaskManager from 'expo-task-manager';
-import * as BackgroundTask from 'expo-background-task';
+import Constants from 'expo-constants';
 import { apiClient, ensureFreshMobileSession, getActiveStoreId, initApiConfig } from './api';
 import { dispatchDeduplicatedAlertNotification } from './notification.service';
 
 export const BACKGROUND_SYNC_TASK = 'com.freshmart.retail.ops.background-sync';
 
-if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(BACKGROUND_SYNC_TASK)) {
+const isExpoGoClient = Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient';
+
+function getBackgroundModules(): {
+  TaskManager: typeof import('expo-task-manager');
+  BackgroundTask: typeof import('expo-background-task');
+} | null {
+  if (Platform.OS === 'web' || isExpoGoClient) return null;
+  try {
+    // Lazy require avoids crashing Expo Go if native background modules are absent.
+    const TaskManager = require('expo-task-manager') as typeof import('expo-task-manager');
+    const BackgroundTask = require('expo-background-task') as typeof import('expo-background-task');
+    return { TaskManager, BackgroundTask };
+  } catch {
+    return null;
+  }
+}
+
+const bgModules = getBackgroundModules();
+if (bgModules && !bgModules.TaskManager.isTaskDefined(BACKGROUND_SYNC_TASK)) {
+  const { TaskManager, BackgroundTask } = bgModules;
   TaskManager.defineTask(BACKGROUND_SYNC_TASK, async () => {
     try {
       await initApiConfig();
@@ -55,8 +73,9 @@ if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(BACKGROUND_SYNC_TASK)) {
 }
 
 export async function registerBackgroundSyncTask(): Promise<void> {
-  if (Platform.OS === 'web') return;
+  if (!bgModules) return;
   try {
+    const { TaskManager, BackgroundTask } = bgModules;
     const status = await BackgroundTask.getStatusAsync();
     if (status === BackgroundTask.BackgroundTaskStatus.Restricted) return;
 
@@ -67,6 +86,6 @@ export async function registerBackgroundSyncTask(): Promise<void> {
       });
     }
   } catch {
-    // Gracefully ignored in Expo Go or simulators where background task scheduling is unsupported
+    // Gracefully ignored in unsupported environments
   }
 }
